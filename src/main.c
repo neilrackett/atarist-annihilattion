@@ -4,28 +4,32 @@
  */
 
 /*
- * AnnihilaTTion: Total Annihilation in TT medium resolution, the demo's
- * three Arm missions or the full game's two campaigns, as the data beside
- * it holds. The title menu, the campaigns' menus, the briefings, and the
- * scripted test driver (OATEST.TXT beside the data) that automated checks
- * use.
+ * AnnihilaTTion and Total NihiliST: Total Annihilation in TT medium
+ * resolution, the demo's three Arm missions or the full game's two
+ * campaigns as the data beside it holds, or the demo's missions in the
+ * ST's low resolution. The title menu, the campaigns' menus, the
+ * briefings, and the scripted test driver (OATEST.TXT beside the data)
+ * that automated checks use.
  */
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <mint/osbind.h>
-#include "tt.h"
+#include "sys.h"
 #include "gfx.h"
 #include "data.h"
 #include "sim.h"
 #include "snd.h"
 #include "game.h"
 #include "sprites.h"
+#if FULL_GAME
 #include "film.h"
+#endif
 
 static const char* difficulty_names[3] = {"Easy", "Medium", "Hard"};
 
+#if FULL_GAME
 /* How far the player has got in each campaign: the missions open to play,
  * kept in PROGRESS.DAT */
 static uint8_t progress[MAX_CAMPAIGNS];
@@ -80,7 +84,7 @@ static int film_skip(int shown) {
     if (film_frames_left >= 0)
         return shown >= film_frames_left;
     film_buttons = b;
-    return tt_key() != 0 || (pressed & 3);
+    return sys_key() != 0 || (pressed & 3);
 }
 
 /* Plays a film when the data has it; 1 when it played */
@@ -113,7 +117,13 @@ static void prepare_mission(int m) {
 static int is_demo(void) {
     return ncampaigns == 1 && campaigns[0].count <= 3;
 }
+#else
+/* The ST plays the demo alone */
+static int is_demo(void) {
+    return 1;
+}
 
+#endif
 /* ------------------------------------------------------------ the test driver */
 
 static char* test_text;
@@ -145,10 +155,10 @@ void test_screenshot(const char* name) {
         return;
     {
         uint16_t pal[16];
-        tt_get_palette(pal);
+        sys_get_palette(pal);
         (void)Fwrite((short)fh, 32, pal);
     }
-    (void)Fwrite((short)fh, SCREEN_BYTES, tt_front);
+    (void)Fwrite((short)fh, SCREEN_BYTES, sys_front);
     (void)Fclose((short)fh);
 }
 
@@ -189,8 +199,10 @@ static void log_stats(const char* what) {
         game_frames ? (long)game_sim_hz * 5 / game_frames : 0L,
         players[0].units + players[1].units
     );
+    test_log("%s worst: draw %ld ms a frame, sim %ld ms a tick", what, (long)game_worst_draw_hz * 5, (long)game_worst_sim_hz * 5);
 }
 
+#if TARGET_TT
 /* How fast the disk reads a data file: a megabyte at a time from further
  * into it each time, so that no cache holds it, in reads of 8, 32 and 64 KB,
  * into ST-RAM, into TT-RAM, and into TT-RAM as the game reads
@@ -238,7 +250,7 @@ static void test_disk(const char* name) {
     }
     (void)Fclose((short)fh);
     /* what data_read() adds to a read into TT-RAM: its copy alone */
-    st = tt_alloc_st(8192);
+    st = sys_alloc_st(8192);
     tt = (uint8_t*)Mxalloc(65536, 1);
     if (st && (long)tt > 0) {
         t0 = HZ200;
@@ -248,7 +260,7 @@ static void test_disk(const char* name) {
     }
     if ((long)tt > 0)
         (void)Mfree(tt);
-    tt_free(st);
+    sys_free(st);
     {
         static const char* const way[3] = {"is still trying both ways", "reads through ST-RAM", "reads straight"};
         long ms[2];
@@ -259,6 +271,7 @@ static void test_disk(const char* name) {
     }
 }
 
+#endif
 /* One frame of the script: runs commands until a wait */
 static int test_next(void) {
     char line[128];
@@ -287,6 +300,8 @@ static int test_next(void) {
         } else if (!strcmp(word, "key")) {
             sscanf(line + 3, "%x %x", (unsigned*)&a, (unsigned*)&b);
             test_key((uint16_t)(a << 8 | b));
+        } else if (!strcmp(word, "say")) {
+            test_log("%s", line + 4);
         } else if (!strcmp(word, "stats")) {
             log_stats("stats");
         } else if (!strcmp(word, "fast")) {
@@ -386,11 +401,7 @@ static int test_next(void) {
                 if (word[0] == 'm') {
                     order_at(&units[a], O_MOVE, b, c, 0);
                 } else {
-                    Order o;
-                    memset(&o, 0, sizeof o);
-                    o.kind = word[0] == 'a' ? O_ATTACK : O_CAPTURE;
-                    o.target = (int16_t)b;
-                    order_add(&units[a], &o, 0);
+                    order_on(&units[a], word[0] == 'a' ? O_ATTACK : O_CAPTURE, b, 0);
                 }
             }
         } else if (!strcmp(word, "teleport")) {
@@ -431,9 +442,12 @@ static int test_next(void) {
             game_explore_all();
         } else if (!strcmp(word, "explored")) {
             game_log_explored();
+#if TARGET_TT
         } else if (!strcmp(word, "disk")) {
             sscanf(line + 4, "%31s", word);
             test_disk(word);
+#endif
+#if FULL_GAME
         } else if (!strcmp(word, "film")) {
             uint32_t t0 = HZ200;
             int k;
@@ -455,6 +469,7 @@ static int test_next(void) {
                 film_stats.late,
                 film_stats.late_ms
             );
+#endif
         } else if (!strcmp(word, "sprites")) {
             int32_t used, size;
             int n = spr_stats(&used, &size);
@@ -495,7 +510,9 @@ static int load_test(void) {
         if (!strncmp(line, "mission", 7)) {
             char which[16], side[8] = "";
             if (sscanf(line + 7, "%15s %d %7s", which, &test_difficulty, side) >= 1) {
+#if FULL_GAME
                 skirmish_side = !strcmp(side, "core");
+#endif
                 if (which[0] >= '0' && which[0] <= '9')
                     test_mission = atoi(which);
                 else
@@ -516,40 +533,46 @@ typedef struct {
     int x0, y0, x1, y1;
 } Slot;
 
+/* A place in TA's own menu pictures, 640x480, which the converter brings to
+ * the ST's 320x200: x halved, y five twelfths */
+#define SLOT(x0, y0, x1, y1) {TT_ST(x0, (x0) / 2), TT_ST(y0, ((y0) * 5 + 6) / 12), \
+                              TT_ST(x1, (x1) / 2), TT_ST(y1, ((y1) * 5 + 6) / 12)}
+
 /* The button slots in TA's own menu pictures */
 static const Slot title_slots[4] = {
-    {139, 393, 235, 412}, {409, 393, 505, 412}, {139, 430, 235, 449}, {408, 430, 505, 449}
+    SLOT(139, 393, 235, 412), SLOT(409, 393, 505, 412), SLOT(139, 430, 235, 449), SLOT(408, 430, 505, 449)
 };
 static const Slot single_slots[5] = {
-    {447, 136, 567, 155},
-    {447, 178, 568, 197},
-    {446, 220, 568, 239},
-    {447, 262, 568, 281},
-    {447, 346, 568, 365}
+    SLOT(447, 136, 567, 155), SLOT(447, 178, 568, 197), SLOT(446, 220, 568, 239),
+    SLOT(447, 262, 568, 281), SLOT(447, 346, 568, 365)
 };
+
+/* The bottom row's buttons, under a box of text */
+static const Slot start_slot = SLOT(120, 424, 280, 452), back_slot = SLOT(360, 424, 520, 452);
 
 static void show_picture(uint8_t* pic, uint8_t* dst) {
     memcpy(dst, pic + 32, SCREEN_BYTES);
 }
 
-/* The pointer: a white row and a black pixel after it, 12 rows down, and a
- * black row under them, as two lists of runs */
+/* The pointer: a white row and a black pixel after it, ARROW_H rows down,
+ * and a black row under them, as two lists of runs */
+#define ARROW_H TT_ST(12, 8)
 static void draw_arrow(uint8_t* scr, int x, int y) {
-    gfx_span white[12], black[13];
+    gfx_span white[ARROW_H], black[ARROW_H + 1];
     int i;
     gfx_clip_full();
-    for (i = 0; i < 12; i++) {
+    for (i = 0; i < ARROW_H; i++) {
         white[i].x = (int16_t)x;
         white[i].y = black[i].y = (int16_t)(y + i);
-        white[i].len = (int16_t)(i / 2 + 2);
-        black[i].x = (int16_t)(x + i / 2 + 2);
+        white[i].len = (int16_t)(i / 2 + TT_ST(2, 1));
+        black[i].x = (int16_t)(x + i / 2 + TT_ST(2, 1));
         black[i].len = 1;
     }
-    black[12].x = (int16_t)x;
-    black[12].y = (int16_t)(y + 12);
-    black[12].len = 8;
-    gfx_hspans(scr, white, 12, C_WHITE);
-    gfx_hspans(scr, black, 13, C_BLACK);
+    black[ARROW_H].x = (int16_t)x;
+    black[ARROW_H].y = (int16_t)(y + ARROW_H);
+    black[ARROW_H].len = TT_ST(8, 6);
+    gfx_hspans(scr, white, ARROW_H, C_WHITE);
+    gfx_hspans(scr, black, ARROW_H + 1, C_BLACK);
 }
 
 static void text_centre(uint8_t* scr, int y, const char* s, int colour) {
@@ -559,17 +582,31 @@ static void text_centre(uint8_t* scr, int y, const char* s, int colour) {
 /* A screen of text: its picture, or black, and a box framed in grey with a title */
 static void boxed_screen(uint8_t* pic, const char* title) {
     if (pic)
-        show_picture(pic, tt_back);
+        show_picture(pic, sys_back);
     else
-        memset(tt_back, 0, SCREEN_BYTES);
+        memset(sys_back, 0, SCREEN_BYTES);
     gfx_clip_full();
-    gfx_fill(tt_back, 40, 40, 600, 410, C_BLACK);
-    gfx_rect(tt_back, 40, 40, 600, 410, C_GREY);
-    gfx_text(tt_back, 60, 52, title, C_WHITE);
+    gfx_fill(sys_back, TT_ST(40, 16), TT_ST(40, 14), TT_ST(600, 303), TT_ST(410, 171), C_BLACK);
+    gfx_rect(sys_back, TT_ST(40, 16), TT_ST(40, 14), TT_ST(600, 303), TT_ST(410, 171), C_GREY);
+    gfx_text(sys_back, TT_ST(60, 24), TT_ST(52, 19), title, C_WHITE);
 }
 
-static int in_slot(const Slot* sl, int x, int y) {
-    return x >= sl->x0 - 2 && x <= sl->x1 + 2 && y >= sl->y0 - 2 && y <= sl->y1 + 2;
+#if TARGET_ST
+/* A slot as drawn: as wide as its text and a little more, if that is wider */
+static Slot slot_for(const Slot* sl, const char* s) {
+    Slot r = *sl;
+    int more = gfx_text_width(s) + 6 - (sl->x1 - sl->x0 + 1);
+    if (more > 0) {
+        r.x0 -= more / 2;
+        r.x1 += more - more / 2;
+    }
+    return r;
+}
+#endif
+
+/* Whether a point is in a slot, or within margin pixels of it */
+static int in_slot(const Slot* sl, int x, int y, int margin) {
+    return x >= sl->x0 - margin && x <= sl->x1 + margin && y >= sl->y0 - margin && y <= sl->y1 + margin;
 }
 
 /* A button in a slot; framed means a grey frame when the pointer is not on it */
@@ -579,8 +616,13 @@ static void draw_slot(uint8_t* scr, const Slot* sl, const char* s, int hover, in
         gfx_rect(scr, sl->x0, sl->y0, sl->x1, sl->y1, hover ? C_YELLOW : C_GREY);
     gfx_text(
         scr,
+#if TARGET_TT
         (sl->x0 + sl->x1 - gfx_text_width(s)) / 2,
         sl->y0 + (sl->y1 - sl->y0 - 11) / 2, /* a 12-pixel line, centred */
+#else
+        (sl->x0 + sl->x1 + 1 - gfx_text_width(s)) / 2 + 1,
+        sl->y0 + (sl->y1 - sl->y0 + 3 - gfx_line_height()) / 2,
+#endif
         s,
         hover && !framed ? C_WHITE : C_YELLOW
     );
@@ -602,54 +644,71 @@ static int menu_input(int* x, int* y, uint8_t* prev, uint16_t* key) {
     return pressed;
 }
 
+/* How to play: a page on the TT, two on the ST */
+#if FULL_GAME
+#define HELP_SILO " (and a silo's missile)"
+#define HELP_FILMS " On the title, I shows the introduction and C the credits."
+#else
+#define HELP_SILO ""
+#define HELP_FILMS ""
+#endif
+#define HELP_1                                                                                     \
+    "&YCOMMANDS&W\n"                                                                               \
+    "Left click a unit to select it, or drag a box around several. Shift adds to the selection. " \
+    "With units selected, left click the ground to move, an enemy to attack, a wreck or tree "    \
+    "to reclaim it. Right click cancels an order button, or clears the selection.\n\n"            \
+    "&YSIDE PANEL&W\n"                                                                             \
+    "BUILD shows what the selected builder can make: click a picture, then a place on the map. "  \
+    "For a factory, left click adds one to its queue (shift: five) and right click takes one "    \
+    "away. ORDERS holds Move, Attack, Stop, Patrol, Guard, D-Gun" HELP_SILO ", Reclaim, Capture " \
+    "and Repair. Click the minimap to look somewhere; right click it to send the selection there."
+#define HELP_2                                                                                     \
+    "&YKEYS&W\n"                                                                                   \
+    "M move, A attack, S stop, P patrol, G guard, D D-gun, R reclaim, T capture, E repair, "      \
+    "B build menu, O orders, C find the Commander, Ctrl+A select every unit, arrows or the "      \
+    "screen edges scroll, Esc pauses (Q in the pause quits the mission), X turns sound off "      \
+    "and on." HELP_FILMS "\n\n"                                                                    \
+    "&YRESOURCES&W\n"                                                                              \
+    "Metal comes from extractors on metal deposits and from reclaiming wrecks; energy from "      \
+    "solar collectors, wind generators and trees. Building spends both as it goes: when "         \
+    "either runs out, building waits."
 static void help_screen(void) {
+#if TARGET_TT
+    static const char* const pages[] = {HELP_1 "\n\n" HELP_2};
+#else
+    static const char* const pages[] = {HELP_1, HELP_2};
+#endif
     uint16_t pal[16], k;
-    uint8_t* pic = load_picture("BRIEF.IMG", pal);
+    /* on the TT over the Arm briefing's picture */
+    uint8_t* pic = TT_ST(load_picture("BRIEFARM.IMG", pal), 0);
     uint8_t prev = (uint8_t)input_buttons();
-    int x, y;
-    static const char* help =
-        "&YCOMMANDS&W\n"
-        "Left click a unit to select it, or drag a box around several. Shift adds to the "
-        "selection. "
-        "With units selected, left click the ground to move, an enemy to attack, a wreck or tree "
-        "to reclaim it. "
-        "Right click cancels an order button, or clears the selection.\n\n"
-        "&YSIDE PANEL&W\n"
-        "BUILD shows what the selected builder can make: click a picture, then a place on the map. "
-        "For a factory, left click adds one to its queue (shift: five) and right click takes one "
-        "away. "
-        "ORDERS holds Move, Attack, Stop, Patrol, Guard, D-Gun (and a silo's missile), Reclaim, "
-        "Capture and Repair. "
-        "Click the minimap to look somewhere; right click it to send the selection there.\n\n"
-        "&YKEYS&W\n"
-        "M move, A attack, S stop, P patrol, G guard, D D-gun, R reclaim, T capture, E repair, "
-        "B build menu, O orders, "
-        "C find the Commander, Ctrl+A select every unit, arrows or the screen edges scroll, "
-        "Esc pauses (Q in the pause quits the mission), X turns sound off and on. "
-        "On the title, I shows the introduction and C the credits.\n\n"
-        "&YRESOURCES&W\n"
-        "Metal comes from extractors on metal deposits and from reclaiming wrecks; energy from "
-        "solar collectors, "
-        "wind generators and trees. Building spends both as it goes: when either runs out, "
-        "building waits.";
+    int x, y, page = 0, npages = (int)(sizeof pages / sizeof pages[0]);
     if (pic)
-        tt_set_palette(pal);
-    for (;;) {
+        sys_set_palette(pal);
+    while (page < npages) {
+#if TARGET_TT
         boxed_screen(pic, "HOW TO PLAY");
-        gfx_text_box(tt_back, 60, 76, 520, help, C_SILVER);
-        gfx_text(tt_back, 200, 428, "Click or press a key to go back", C_YELLOW);
-        draw_arrow(tt_back, input_x(), input_y());
-        tt_flip();
-        if (menu_input(&x, &y, &prev, &k) || k || test_quit)
+        gfx_text_box(sys_back, 60, 76, 520, pages[page], C_SILVER);
+        gfx_text(sys_back, 200, 428, "Click or press a key to go back", C_YELLOW);
+#else
+        boxed_screen(pic, page ? "HOW TO PLAY (2/2)" : "HOW TO PLAY (1/2)");
+        gfx_text_box(sys_back, 24, 32, 272, pages[page], C_SILVER);
+        text_centre(sys_back, 178, page ? "Click or press a key to go back" : "Click or press a key for more", C_YELLOW);
+#endif
+        draw_arrow(sys_back, input_x(), input_y());
+        sys_flip();
+        if (menu_input(&x, &y, &prev, &k) || k)
+            page++;
+        if ((k >> 8) == 1 || test_quit)
             break;
     }
-    tt_free(pic);
+    sys_free(pic);
 }
 
 /* The title: 0 single player, -1 exit */
 static int title_screen(uint8_t* pic, const uint16_t* pal) {
     uint8_t prev = (uint8_t)input_buttons();
-    tt_set_palette(pal);
+    sys_set_palette(pal);
     for (;;) {
         uint16_t k;
         int i, x, y, hover = -1, click;
@@ -657,38 +716,45 @@ static int title_screen(uint8_t* pic, const uint16_t* pal) {
         click = menu_input(&x, &y, &prev, &k);
         if (test_quit)
             return -1;
-        show_picture(pic, tt_back);
+        show_picture(pic, sys_back);
         gfx_clip_full();
         for (i = 0; i < 4; i++) {
             char s[24];
-            if (in_slot(&title_slots[i], x, y))
-                hover = i;
+            Slot sl = title_slots[i];
             if (i == 2)
                 sprintf(s, "SOUND %s", snd_enabled ? "ON" : "OFF");
             else
                 strcpy(s, labels[i]);
-            draw_slot(tt_back, &title_slots[i], s, hover == i, 0);
+#if TARGET_ST
+            sl = slot_for(&sl, s); /* the ST's slots are narrower than some words */
+#endif
+            if (in_slot(&sl, x, y, TT_ST(2, 1)))
+                hover = i;
+            draw_slot(sys_back, &sl, s, hover == i, 0);
         }
-        text_centre(tt_back, 462, "AnnihilaTTion - neilrackett.com/atarist", C_GREY);
-        draw_arrow(tt_back, x, y);
-        tt_flip();
+        text_centre(sys_back, TT_ST(462, 192),
+                    GAME_NAME " - neilrackett.com/atarist", C_GREY);
+        draw_arrow(sys_back, x, y);
+        sys_flip();
         if ((k & 0xFF) == 13 || (k & 0xFF) == ' ')
             return 0;
         if ((k >> 8) == 1 || (k & 0xDF) == 'Q')
             return -1;
+#if FULL_GAME
         /* the films, where the data has them: I the introduction, C the credits */
         if ((k & 0xDF) == 'I' || (k & 0xDF) == 'C') {
             if (film((k & 0xDF) == 'I' ? FILM_INTRO : FILM_CREDITS))
-                tt_set_palette(pal);
+                sys_set_palette(pal);
             prev = (uint8_t)input_buttons();
         }
+#endif
         if (click && hover >= 0) {
             snd_play(SND_BUTTON, 1);
             if (hover == 0)
                 return 0;
             if (hover == 1) {
                 help_screen();
-                tt_set_palette(pal);
+                sys_set_palette(pal);
                 prev = (uint8_t)input_buttons();
             }
             if (hover == 2)
@@ -699,13 +765,7 @@ static int title_screen(uint8_t* pic, const uint16_t* pal) {
     }
 }
 
-/* The bottom row's buttons, under a box of text */
-static const Slot start_slot = {120, 424, 280, 452}, back_slot = {360, 424, 520, 452};
-
-static int on_slot(const Slot* sl, int x, int y) {
-    return x >= sl->x0 && x <= sl->x1 && y >= sl->y0 && y <= sl->y1;
-}
-
+#if FULL_GAME
 /* A row of the campaigns' list: a game's name (c -1) or a campaign */
 typedef struct {
     int16_t x, y, c;
@@ -762,7 +822,7 @@ static int campaign_list(int* difficulty, const char* note) {
     ListRow rows[MAX_CAMPAIGNS * 2];
     int nrows = campaign_rows(rows), result = -1;
     if (pic)
-        tt_set_palette(pal);
+        sys_set_palette(pal);
     for (;;) {
         uint16_t k;
         int i, x, y, hover = -1, click;
@@ -773,19 +833,19 @@ static int campaign_list(int* difficulty, const char* note) {
         for (i = 0; i < nrows; i++) {
             const ListRow* r = &rows[i];
             if (r->c < 0) {
-                gfx_text(tt_back, r->x, r->y, game_names[-1 - r->c], C_WHITE);
+                gfx_text(sys_back, r->x, r->y, game_names[-1 - r->c], C_WHITE);
                 continue;
             }
             if (x >= r->x - 4 && x < r->x + 250 && y >= r->y - 3 && y < r->y + 17)
                 hover = r->c;
-            gfx_text(tt_back, r->x, r->y, campaigns[r->c].name, hover == r->c ? C_YELLOW : C_SILVER);
+            gfx_text(sys_back, r->x, r->y, campaigns[r->c].name, hover == r->c ? C_YELLOW : C_SILVER);
         }
         if (note)
-            gfx_text_box(tt_back, 60, 360, 520, note, C_YELLOW);
-        draw_slot(tt_back, &start_slot, difficulty_names[*difficulty], on_slot(&start_slot, x, y), 1);
-        draw_slot(tt_back, &back_slot, "BACK", on_slot(&back_slot, x, y), 1);
-        draw_arrow(tt_back, x, y);
-        tt_flip();
+            gfx_text_box(sys_back, 60, 360, 520, note, C_YELLOW);
+        draw_slot(sys_back, &start_slot, difficulty_names[*difficulty], in_slot(&start_slot, x, y, 0), 1);
+        draw_slot(sys_back, &back_slot, "BACK", in_slot(&back_slot, x, y, 0), 1);
+        draw_arrow(sys_back, x, y);
+        sys_flip();
         if ((k & 0xFF) >= '1' && (k & 0xFF) <= '9' && (k & 0xFF) - '1' < ncampaigns) {
             result = (k & 0xFF) - '1';
             break;
@@ -800,17 +860,18 @@ static int campaign_list(int* difficulty, const char* note) {
                 result = hover;
                 break;
             }
-            if (on_slot(&start_slot, x, y)) {
+            if (in_slot(&start_slot, x, y, 0)) {
                 snd_play(SND_BUTTON, 1);
                 *difficulty = (*difficulty + 1) % 3;
             }
-            if (on_slot(&back_slot, x, y))
+            if (in_slot(&back_slot, x, y, 0))
                 break;
         }
     }
-    tt_free(pic);
+    sys_free(pic);
     return result;
 }
+#endif
 
 /* The single player screen: in its first slots the demo's missions, or the
  * full game's campaigns; then the difficulty and BACK. Returns the one
@@ -818,14 +879,16 @@ static int campaign_list(int* difficulty, const char* note) {
 static int single_screen(int* difficulty, const char* note) {
     uint16_t pal[16];
     uint8_t *pic, prev;
-    int demo = is_demo(), result = -1;
-    int n = demo ? campaigns[0].count : ncampaigns, ty = demo ? 220 : 400;
+    int demo = is_demo(), result = -1, n = demo ? campaigns[0].count : ncampaigns;
+#if FULL_GAME
+    int ty = demo ? 220 : 400;
     if (!demo && ncampaigns > 3)
         return campaign_list(difficulty, note);
+#endif
     pic = load_picture("SINGLE.IMG", pal);
     prev = (uint8_t)input_buttons();
     if (pic)
-        tt_set_palette(pal);
+        sys_set_palette(pal);
     for (;;) {
         uint16_t k;
         int i, x, y, hover = -1, click;
@@ -833,9 +896,9 @@ static int single_screen(int* difficulty, const char* note) {
         if (test_quit)
             break;
         if (pic)
-            show_picture(pic, tt_back);
+            show_picture(pic, sys_back);
         else
-            memset(tt_back, 0, SCREEN_BYTES);
+            memset(sys_back, 0, SCREEN_BYTES);
         gfx_clip_full();
         for (i = 0; i < 5; i++) {
             char s[32];
@@ -849,21 +912,34 @@ static int single_screen(int* difficulty, const char* note) {
                 strcpy(s, "BACK");
             else
                 continue;
-            if (in_slot(&single_slots[i], x, y))
+            if (in_slot(&single_slots[i], x, y, TT_ST(2, 1)))
                 hover = i;
-            draw_slot(tt_back, &single_slots[i], s, hover == i, 0);
+            draw_slot(sys_back, &single_slots[i], s, hover == i, 0);
         }
+#if TARGET_TT
         if (demo) {
-            gfx_text(tt_back, 60, 110, campaigns[0].name, C_WHITE);
+            gfx_text(sys_back, 60, 110, campaigns[0].name, C_WHITE);
             for (i = 0; i < n; i++)
-                gfx_text(tt_back, 60, 140 + i * 22, missions[i].name, hover == i ? C_YELLOW : C_SILVER);
+                gfx_text(sys_back, 60, 140 + i * 22, missions[i].name, hover == i ? C_YELLOW : C_SILVER);
         }
-        gfx_text(tt_back, 60, ty, "Difficulty:", C_SILVER);
-        gfx_text(tt_back, 140, ty, difficulty_names[*difficulty], hover == 3 ? C_YELLOW : C_WHITE);
+        gfx_text(sys_back, 60, ty, "Difficulty:", C_SILVER);
+        gfx_text(sys_back, 140, ty, difficulty_names[*difficulty], hover == 3 ? C_YELLOW : C_WHITE);
+#else
+        gfx_text(sys_back, 24, 46, campaigns[0].name, C_WHITE);
+        for (i = 0; i < n; i++)
+            gfx_text_box(sys_back, 24, 58 + i * 11, 180, missions[i].name, hover == i ? C_YELLOW : C_SILVER);
+        gfx_text(sys_back, 24, 92, "Difficulty:", C_SILVER);
+        gfx_text(sys_back, 24 + gfx_text_width("Difficulty: "), 92, difficulty_names[*difficulty],
+                 hover == 3 ? C_YELLOW : C_WHITE);
+#endif
         if (note)
-            gfx_text_box(tt_back, 60, demo ? 400 : 420, 330, note, C_YELLOW);
-        draw_arrow(tt_back, x, y);
-        tt_flip();
+#if TARGET_TT
+            gfx_text_box(sys_back, 60, demo ? 400 : 420, 330, note, C_YELLOW);
+#else
+            gfx_text_box(sys_back, 24, 160, 180, note, C_YELLOW);
+#endif
+        draw_arrow(sys_back, x, y);
+        sys_flip();
         if ((k & 0xFF) >= '1' && (k & 0xFF) < '1' + n) {
             result = (k & 0xFF) - '1';
             break;
@@ -884,10 +960,11 @@ static int single_screen(int* difficulty, const char* note) {
                 break;
         }
     }
-    tt_free(pic);
+    sys_free(pic);
     return result;
 }
 
+#if FULL_GAME
 /* The missions a mission screen's page lists, in two columns */
 #define PAGE_MISSIONS 26
 
@@ -903,7 +980,7 @@ static int mission_screen(int c) {
     int pages = (cp->count + PAGE_MISSIONS - 1) / PAGE_MISSIONS, page = 0;
     static const Slot more_slot = {500, 48, 590, 64};
     if (pic)
-        tt_set_palette(pal);
+        sys_set_palette(pal);
     for (;;) {
         uint16_t k;
         int i, x, y, hover = -1, click;
@@ -918,26 +995,26 @@ static int mission_screen(int c) {
             int open = any || i < progress[c];
             if (open && x >= mx - 4 && x < mx + 264 && y >= my - 3 && y < my + 17)
                 hover = i;
-            gfx_text(tt_back, mx, my, missions[cp->first + i].name,
+            gfx_text(sys_back, mx, my, missions[cp->first + i].name,
                      !open ? C_GREY : hover == i ? C_YELLOW : C_SILVER);
         }
         if (pages > 1) {
             char s[24];
             sprintf(s, "MORE %d/%d", page + 1, pages);
-            gfx_text(tt_back, more_slot.x0, more_slot.y0 + 4, s,
-                     on_slot(&more_slot, x, y) ? C_YELLOW : C_SILVER);
-            if (click && on_slot(&more_slot, x, y)) {
+            gfx_text(sys_back, more_slot.x0, more_slot.y0 + 4, s,
+                     in_slot(&more_slot, x, y, 0) ? C_YELLOW : C_SILVER);
+            if (click && in_slot(&more_slot, x, y, 0)) {
                 snd_play(SND_BUTTON, 1);
                 page = (page + 1) % pages;
                 continue;
             }
         }
-        draw_slot(tt_back, &back_slot, "BACK", on_slot(&back_slot, x, y), 1);
+        draw_slot(sys_back, &back_slot, "BACK", in_slot(&back_slot, x, y, 0), 1);
         if (skirmish)
-            draw_slot(tt_back, &start_slot, skirmish_side ? "PLAY AS CORE" : "PLAY AS ARM",
-                      on_slot(&start_slot, x, y), 1);
-        draw_arrow(tt_back, x, y);
-        tt_flip();
+            draw_slot(sys_back, &start_slot, skirmish_side ? "PLAY AS CORE" : "PLAY AS ARM",
+                      in_slot(&start_slot, x, y, 0), 1);
+        draw_arrow(sys_back, x, y);
+        sys_flip();
         if ((k >> 8) == 1)
             break;
         if (click && hover >= 0) {
@@ -945,22 +1022,27 @@ static int mission_screen(int c) {
             result = cp->first + hover;
             break;
         }
-        if (skirmish && click && on_slot(&start_slot, x, y)) {
+        if (skirmish && click && in_slot(&start_slot, x, y, 0)) {
             snd_play(SND_BUTTON, 1);
             skirmish_side ^= 1;
         }
-        if (click && on_slot(&back_slot, x, y))
+        if (click && in_slot(&back_slot, x, y, 0))
             break;
     }
-    tt_free(pic);
+    sys_free(pic);
     return result;
 }
 
+#endif
 /* The briefing: 1 to start, 0 to go back */
 static int briefing(int m) {
     uint16_t pal[16];
+#if FULL_GAME
     int core = campaigns[campaign_of(m)].side == 2 ? skirmish_side : missions[m].side;
     uint8_t* pic = load_picture(core ? "BRIEFCOR.IMG" : "BRIEFARM.IMG", pal);
+#else
+    uint8_t* pic = load_picture(missions[m].side ? "BRIEFCOR.IMG" : "BRIEFARM.IMG", pal);
+#endif
     char name[24];
     char* text;
     uint8_t prev = (uint8_t)input_buttons();
@@ -969,7 +1051,7 @@ static int briefing(int m) {
     text = load_text(name);
     sprintf(name, "%s.SND", missions[m].file);
     if (pic)
-        tt_set_palette(pal);
+        sys_set_palette(pal);
     snd_stream_file(name); /* the narration, read from the disk as it plays */
     for (;;) {
         uint16_t k;
@@ -980,27 +1062,27 @@ static int briefing(int m) {
             break;
         }
         boxed_screen(pic, missions[m].name);
-        gfx_text_box(tt_back, 60, 80, 520, text ? text : "", C_SILVER);
-        draw_slot(tt_back, &start_slot, "START", on_slot(&start_slot, x, y), 1);
-        draw_slot(tt_back, &back_slot, "BACK", on_slot(&back_slot, x, y), 1);
-        draw_arrow(tt_back, x, y);
-        tt_flip();
+        gfx_text_box(sys_back, TT_ST(60, 24), TT_ST(80, 32), TT_ST(520, 272), text ? text : "", C_SILVER);
+        draw_slot(sys_back, &start_slot, "START", in_slot(&start_slot, x, y, 0), 1);
+        draw_slot(sys_back, &back_slot, "BACK", in_slot(&back_slot, x, y, 0), 1);
+        draw_arrow(sys_back, x, y);
+        sys_flip();
         if ((k & 0xFF) == 13 || (k & 0xFF) == ' ')
             break;
         if ((k >> 8) == 1) {
             result = 0;
             break;
         }
-        if (click && on_slot(&start_slot, x, y))
+        if (click && in_slot(&start_slot, x, y, 0))
             break;
-        if (click && on_slot(&back_slot, x, y)) {
+        if (click && in_slot(&back_slot, x, y, 0)) {
             result = 0;
             break;
         }
     }
     snd_stop();
-    tt_free(pic);
-    tt_free(text);
+    sys_free(pic);
+    sys_free(text);
     return result;
 }
 
@@ -1013,24 +1095,25 @@ static void loading(int m) {
     sprintf(name, "%s.IMG", missions[m].file);
     pic = load_picture(name, pal);
     if (pic) {
-        show_picture(pic, tt_back);
-        tt_set_palette(pal);
-        tt_free(pic);
+        show_picture(pic, sys_back);
+        sys_set_palette(pal);
+        sys_free(pic);
     } else {
         static const uint16_t grey[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x777, 0xBBB, 0xFFF};
-        memset(tt_back, 0, SCREEN_BYTES);
-        tt_set_palette(grey);
+        memset(sys_back, 0, SCREEN_BYTES);
+        sys_set_palette(grey);
     }
     gfx_clip_full();
-    gfx_fill(tt_back, 240, 440, 400, 464, C_BLACK);
-    text_centre(tt_back, 446, "Loading...", C_WHITE);
-    tt_flip();
+    gfx_fill(sys_back, TT_ST(240, 120), TT_ST(440, 182), TT_ST(400, 199), TT_ST(464, 193), C_BLACK);
+    text_centre(sys_back, TT_ST(446, 184), "Loading...", C_WHITE);
+    sys_flip();
 }
 
-/* Gives the machine back and says what went wrong (see tt_sorry()) */
+/* Gives the machine back and says what went wrong (see sys_sorry()) */
 static int fatal(const char* why) {
-    tt_exit();
-    tt_sorry(why);
+    test_log("fatal: %s", why);
+    sys_exit();
+    sys_sorry(why);
     return 1;
 }
 
@@ -1038,7 +1121,9 @@ static int fatal(const char* why) {
  * once): 0 back to the menu, 1 when its campaign is won, -1 to quit, or -2
  * when the game cannot go on (fatal() has said why) */
 static int play_from(int m, int difficulty, const char** note) {
+#if FULL_GAME
     int c = campaign_of(m);
+#endif
     for (;;) {
         int r;
         free_mission();
@@ -1049,7 +1134,9 @@ static int play_from(int m, int difficulty, const char** note) {
             fatal(data_error());
             return -2;
         }
+#if FULL_GAME
         prepare_mission(m);
+#endif
         r = game_run(difficulty);
         if (r == GAME_FAILED) {
             fatal(game_error());
@@ -1058,12 +1145,15 @@ static int play_from(int m, int difficulty, const char** note) {
         test_log("game_run returned %d", r);
         if (test_quit)
             return -1;
+#if FULL_GAME
         if (campaigns[c].side == 2) {
             if (r)
                 *note = r > 0 ? "&YVictory!&W The enemy Commander is destroyed." : "&RDefeat.&W Your Commander is lost.";
             return 0;
         }
+#endif
         if (r > 0) {
+#if FULL_GAME
             int next = m + 1 - campaigns[c].first;
             if (next < campaigns[c].count && progress[c] < next + 1) {
                 progress[c] = (uint8_t)(next + 1);
@@ -1082,6 +1172,10 @@ static int play_from(int m, int difficulty, const char** note) {
                     sprintf(won, "&YVictory!&W %s is won.", campaign_title(c));
                     *note = won;
                 }
+#else
+            if (m + 1 >= campaigns[0].first + campaigns[0].count) {
+                *note = "&YVictory!&W You have won the Total Annihilation demo campaign.";
+#endif
                 return 1;
             }
             m++;
@@ -1098,14 +1192,29 @@ static int run(void) {
     uint8_t* title;
     int difficulty = 1;
     const char* note = 0;
-    if (!tt_init())
+#if TARGET_ST
+    long before = (long)sys_largest(0);
+#endif
+    if (!sys_init())
         return 1;
     load_test();
-    if (!load_game() || !load_common() || !load_units() || !load_sounds())
+#if TARGET_ST
+    test_log("free memory: %ld before STDL, %ld after", before, (long)sys_largest(0));
+#endif
+    if (!load_game() || !load_common() || !load_units())
         return fatal(data_error());
+#if TARGET_ST
+    test_log("after the game's data: %ld", (long)sys_largest(0));
+#endif
+    if (!snd_init())
+        return fatal(data_error());
+#if TARGET_ST
+    test_log("after the sounds: %ld", (long)sys_largest(0));
+#endif
     gfx_set_font(common.font);
-    snd_init();
+#if FULL_GAME
     load_progress();
+#endif
     if (test_mission_name[0] && (test_mission = find_mission(test_mission_name) + 1) <= 0)
         return fatal("can't find the test's mission");
     if (test_mission > 0) {
@@ -1115,13 +1224,20 @@ static int run(void) {
         loading(m);
         if (!load_mission(m))
             return fatal(data_error());
+#if FULL_GAME
         prepare_mission(m);
+#endif
         test_log("mission %d loaded: %s, %d tiles", test_mission, mission.name, mission.ntiles);
+#if TARGET_TT
         test_log(
             "free memory: ST-RAM %ld, TT-RAM %ld (largest blocks)",
-            (long)Mxalloc(-1, 0),
-            (long)Mxalloc(-1, 1)
+            (long)sys_largest(0),
+            (long)sys_largest(1)
         );
+#else
+        test_log("free memory: %ld (largest block)", (long)sys_largest(0));
+        test_log("machine: %s", sys_machine());
+#endif
         r = game_run(test_difficulty);
         if (r == GAME_FAILED) {
             test_log("game_run failed: %s", game_error());
@@ -1130,9 +1246,10 @@ static int run(void) {
         test_log("game_run returned %d", r);
         if (logfh >= 0)
             (void)Fclose((short)logfh);
-        tt_exit();
+        sys_exit();
         return 0;
     }
+#if TARGET_TT
     title = load_picture("TITLE.IMG", title_pal);
     if (!title)
         return fatal(data_error());
@@ -1140,14 +1257,28 @@ static int run(void) {
     if (!test_hooks.next && film(FILM_LOGO))
         film(FILM_INTRO);
     while (!test_quit && title_screen(title, title_pal) == 0) {
+#else
+    while (!test_quit) {
+        /* the title only while it shows, as a mission wants the room */
+        int r;
+        title = load_picture("TITLE.IMG", title_pal);
+        if (!title)
+            return fatal(data_error());
+        r = title_screen(title, title_pal);
+        sys_free(title);
+        if (r != 0)
+            break;
+#endif
         for (;;) {
             int m, r;
             m = single_screen(&difficulty, note);
             note = 0;
             if (m < 0 || test_quit)
                 break;
+#if FULL_GAME
             if (!is_demo() && (m = mission_screen(m)) < 0)
                 continue;
+#endif
             r = play_from(m, difficulty, &note);
             if (r == -2)
                 return 1;
@@ -1157,10 +1288,10 @@ static int run(void) {
     }
     if (logfh >= 0)
         (void)Fclose((short)logfh);
-    tt_exit();
+    sys_exit();
     return 0;
 }
 
 int main(void) {
-    return tt_call_aligned(run);
+    return sys_call_aligned(run);
 }

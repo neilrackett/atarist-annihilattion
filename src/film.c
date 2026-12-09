@@ -20,7 +20,7 @@
 #include "film.h"
 #include "data.h"
 #include "snd.h"
-#include "tt.h"
+#include "sys.h"
 
 #define FILM_LINES 240
 #define FILM_GROUPS 20
@@ -126,12 +126,12 @@ int film_play(int n, int (*skip)(int shown)) {
     if (room > RING_MAX)
         room = RING_MAX;
     ring_size = (uint32_t)(room / CHUNK * CHUNK);
-    ring = room >= RING_MIN ? tt_alloc_any((int32_t)ring_size) : 0;
-    whole = tt_alloc_any(FRAME_MAX);
+    ring = room >= RING_MIN ? sys_alloc_any((int32_t)ring_size) : 0;
+    whole = sys_alloc_any(FRAME_MAX);
     if (!ring || !whole || Fread((short)ffh, 10, head) != 10 || memcmp(head, "OAF3", 4) ||
-        !(step = tt_film_mode())) {
-        tt_free(whole);
-        tt_free(ring);
+        !(step = sys_film_mode())) {
+        sys_free(whole);
+        sys_free(ring);
         (void)Fclose((short)ffh);
         return -1;
     }
@@ -175,10 +175,10 @@ int film_play(int n, int (*skip)(int shown)) {
             film_stats.late_ms = late / 15 * 5;
         p += 6;
         if (flags & 1) {
-            tt_film_palette((const uint16_t*)p);
+            sys_film_palette((const uint16_t*)p);
             p += 512;
         }
-        apply(tt_front, p, p + FILM_LINES * FILM_GROUPS / 8, step);
+        apply(sys_front, p, p + FILM_LINES * FILM_GROUPS / 8, step);
         film_stats.draw_ms += (long)(HZ200 - t) * 5;
         drop(6 + size);
         snd_update();
@@ -189,9 +189,9 @@ int film_play(int n, int (*skip)(int shown)) {
     }
 done:
     snd_silence();
-    tt_film_end();
-    tt_free(whole);
-    tt_free(ring);
+    sys_film_end();
+    sys_free(whole);
+    sys_free(ring);
     (void)Fclose((short)ffh);
     return k;
 }

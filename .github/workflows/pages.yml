@@ -6,8 +6,8 @@ name: Pages
 # The web data converter (web/): built and published to the gh-pages branch,
 # which GitHub Pages serves. The page runs tools/*.py in the browser, so a
 # change to the converter publishes it again too. Only the page and the
-# scripts go out: no game data, and not ANNIHILA.TOS, which the release
-# workflow builds.
+# scripts go out: no game data, and not the programs, ANNIHILA.TOS and
+# NIHILIST.TOS, which the release workflow builds.
 
 on:
   push:

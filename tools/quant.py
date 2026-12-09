@@ -3,7 +3,7 @@
 
 """The 16-colour palette and the ordered dither that maps art onto it.
 
-The TT's palette has 4 bits per gun, so every entry is a multiple of 17.
+An STE's palette has 4 bits per gun, so every entry is a multiple of 17.
 """
 import numpy as np
 
@@ -24,8 +24,8 @@ FIXED = {
 WEIGHT = np.array([0.30, 0.59, 0.11], np.float32) ** 0.5 * 1.7
 
 
-def to_tt(c):
-    """Rounds 8-bit guns to the TT's 16 levels (multiples of 17)."""
+def to_levels(c):
+    """Rounds 8-bit guns to 16 levels (multiples of 17), an STE's."""
     return tuple(int(round(v / 17.0)) * 17 for v in c)
 
 
@@ -55,14 +55,14 @@ def build(samples, iters=25, seed=1):
     cent = _kmeans(samples, iters, seed)
     pal = [None] * 16
     for i, c in FIXED.items():
-        pal[i] = to_tt(c)
+        pal[i] = to_levels(c)
     order = np.argsort((cent / WEIGHT) @ np.array([0.3, 0.59, 0.11]))
     for slot, k in zip(FREE, order):
-        c = to_tt(cent[k] / WEIGHT)
+        c = to_levels(cent[k] / WEIGHT)
         step = 0
-        while c in pal:          # two clusters rounded to one TT colour
+        while c in pal:          # two clusters rounded to one colour
             step += 1
-            c = to_tt((cent[k] / WEIGHT) + (17 * step, -17 * step if step % 2 else 17 * step, 0))
+            c = to_levels((cent[k] / WEIGHT) + (17 * step, -17 * step if step % 2 else 17 * step, 0))
             c = tuple(min(255, max(0, v)) for v in c)
         pal[slot] = c
     return pal
@@ -98,9 +98,9 @@ def build_picture(samples, iters=20, seed=2):
     cent = _kmeans(samples, iters, seed)
     pal = [None] * 16
     for i, c in FIXED.items():
-        pal[i] = to_tt(c)
+        pal[i] = to_levels(c)
     for slot, c in zip(FREE, cent / WEIGHT):
-        c = to_tt(c)
+        c = to_levels(c)
         # a colour taken already: a step brighter, or darker once at white
         step = 17
         while c in pal:

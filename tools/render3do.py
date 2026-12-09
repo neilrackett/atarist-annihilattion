@@ -35,6 +35,13 @@ def textures():
 HIDDEN = ('fire', 'flare', 'flash', 'muzzle', 'emit', 'beam', 'sfx', 'smoke', 'exhaust', 'wake', 'dust')
 
 
+def model(name):
+    """A unit's or feature's polygons from objects3d/<name>.3do (collect()),
+    or None when there is no such object."""
+    p = ta.path('objects3d/%s.3do' % name)
+    return collect(ta.read_3do(p)) if p else None
+
+
 def collect(ob, origin=(0, 0, 0), out=None):
     """Flattens the piece tree into world-space polygons, leaving out pieces
     whose names say they are effects (HIDDEN)."""

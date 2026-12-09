@@ -6,35 +6,51 @@
 /*
  * The mixer (see snd.h).
  *
- * DMA sound plays RING samples in ST-RAM over and over. snd_update() finds
- * where it plays and mixes from where the last mixing stopped up to a lead
- * ahead of it: enough to cover the frames to come, and no more, as an
+ * DMA sound plays RING samples in ST-RAM over and over, at RATE. snd_update()
+ * finds where it plays and mixes from where the last mixing stopped up to a
+ * lead ahead of it: enough to cover the frames to come, and no more, as an
  * effect started now is heard only after what is mixed already. The lead
  * grows when frames take long. The stream is read from its file into a
  * ring of its own in any RAM, STREAM_READ bytes at a time, well ahead.
+ *
+ * The TT's mixer plays at 12517 Hz, and each sample of a 6258 Hz effect
+ * twice. The ST's sounds are all converted at 6258 Hz, the rate its mixer
+ * plays at, and a sound playing alone is copied into the ring as it is.
+ *
+ * A plain ST has no DMA sound: it plays a short effect on its YM chip in
+ * each sound's place, the kind the converter chose for it, through STDL,
+ * which steps the effects on the VBL. It has no narration.
  */
 #include "snd.h"
 #include <string.h>
 #include <stdio.h>
 #include <mint/osbind.h>
+#if TARGET_ST
+#include <stdl/stdl.h>
+#endif
 #include "data.h"
-#include "tt.h"
+#include "sys.h"
 
-#define RING 8192L        /* the DMA ring: 0.65 seconds */
-#define LEAD_MIN 1600     /* samples mixed ahead of the DMA at least: 0.13 seconds */
+#define RATE TT_ST(12517, 6258)    /* the DMA's rate; on an ST every sound's */
+#define RING TT_ST(8192L, 4096L)   /* the DMA ring: 0.65 seconds */
+#define LEAD_MIN TT_ST(1600, 800)  /* samples mixed ahead of the DMA at least: 0.13 seconds */
+#define SBUF TT_ST(65536L, 32768L) /* the stream's ring: 5 seconds of narration */
 #define CHUNK 512         /* samples mixed at a time */
 #define NCHAN 4
-#define SBUF 65536L       /* the stream's ring */
 #define STREAM_READ 8192L /* bytes read from its file at a time */
 
 int snd_enabled = 1;
+#if FULL_GAME
 int snd_music_on = 1;
+#endif
 
 typedef struct {
     const int8_t* p;
     int32_t left;   /* samples still to play, at its own rate */
+#if TARGET_TT
     uint8_t half;   /* a 6258 Hz sound: each sample twice */
     uint8_t odd;    /* which of the two */
+#endif
     int16_t prio, id;
     uint32_t start; /* HZ200 when it started */
 } Chan;
@@ -50,29 +66,142 @@ static int8_t clamp_tab[2048]; /* a sum -1024..1023 as a sample */
 static int8_t* sbuf;
 static long sfh = -1;
 static int32_t s_read, s_written; /* the stream's samples taken and read in, from its start */
-static int s_eof, s_half_volume;
+static int s_eof;
 
+#if FULL_GAME
 /* the music: which track plays, whether the loud ones are wanted, and
- * whether its files are missing */
-static int music_track = -1, music_battle, music_missing;
+ * whether its files are missing; it plays at half volume */
+static int music_track = -1, music_battle, music_missing, s_half_volume;
 static uint32_t calm_since;
+#endif
+
+/* The channel of n to play a sound on (busy while left > 0): a free one,
+ * else the one playing what matters least (prio), the oldest of those; -1
+ * when all matter more, or when the same sound started within 60 ms, so
+ * that a volley sounds once */
+static int pick_chan(const Chan* c, int n, int id, int prio) {
+    int i, pick = -1;
+    for (i = 0; i < n; i++)
+        if (c[i].left > 0 && c[i].id == id && HZ200 - c[i].start < 12)
+            return -1;
+    for (i = 0; i < n; i++)
+        if (c[i].left <= 0)
+            return i;
+    for (i = 0; i < n; i++)
+        if (c[i].prio <= prio && (pick < 0 || c[i].prio < c[pick].prio ||
+                                  (c[i].prio == c[pick].prio && c[i].start < c[pick].start)))
+            pick = i;
+    return pick;
+}
+
+#if TARGET_ST
+/* ------------------------------------------------------------ the YM chip */
+
+/* Each kind's steps: a tone's period (0 none), a noise's (1 bright to 31
+ * dull, 0 none) and a volume (0 to 15), each step_ms long */
+#define P(hz) STDL_YM_PERIOD(hz)
+#define TONE(name, ms) {name##_p, name##_v, sizeof name##_v, 0, ms, 0, 0}
+#define NOISY(name, ms) {name##_p, name##_v, sizeof name##_v, 0, ms, 0, name##_n}
+
+static const uint16_t click_p[] = {P(1500), P(1000)};
+static const uint8_t click_v[] = {11, 7};
+static const uint16_t select_p[] = {P(700), P(940), P(1250)};
+static const uint8_t select_v[] = {10, 11, 9};
+static const uint16_t move_p[] = {P(1250), P(940), P(700)};
+static const uint8_t move_v[] = {10, 10, 8};
+static const uint16_t device_p[] = {P(260), P(330), P(260)};
+static const uint8_t device_v[] = {9, 9, 6};
+static const uint16_t cantdo_p[] = {P(160), P(160), 0, P(120), P(120), P(120)};
+static const uint8_t cantdo_v[] = {12, 12, 0, 12, 12, 9};
+static const uint16_t warning_p[] = {P(880), P(660), P(880), P(660)};
+static const uint8_t warning_v[] = {13, 13, 13, 11};
+static const uint16_t done_p[] = {P(523), P(659), P(784), P(1047), P(1047)};
+static const uint8_t done_v[] = {11, 11, 11, 12, 8};
+static const uint16_t nano_p[] = {P(1800), P(2100), P(1800), P(2100)};
+static const uint8_t nano_v[] = {7, 6, 5, 4};
+static const uint16_t laser_p[] = {P(2500), P(1900), P(1450), P(1100), P(850), P(650)};
+static const uint8_t laser_v[] = {13, 12, 10, 8, 6, 4};
+static const uint16_t hit_p[] = {0, 0, 0};
+static const uint8_t hit_n[] = {2, 4, 7};
+static const uint8_t hit_v[] = {11, 8, 5};
+static const uint16_t gun_p[] = {P(110), P(90), P(75), P(60), 0};
+static const uint8_t gun_n[] = {3, 6, 10, 14, 18};
+static const uint8_t gun_v[] = {15, 13, 10, 7, 4};
+static const uint16_t rocket_p[] = {0, 0, 0, 0, 0, 0};
+static const uint8_t rocket_n[] = {16, 12, 9, 7, 6, 8};
+static const uint8_t rocket_v[] = {6, 9, 11, 10, 8, 5};
+static const uint16_t small_p[] = {P(80), P(65), 0, 0, 0, 0};
+static const uint8_t small_n[] = {6, 9, 12, 15, 18, 22};
+static const uint8_t small_v[] = {14, 12, 10, 8, 5, 3};
+static const uint16_t medium_p[] = {P(70), P(60), P(50), 0, 0, 0, 0, 0};
+static const uint8_t medium_n[] = {5, 8, 11, 14, 17, 20, 24, 28};
+static const uint8_t medium_v[] = {15, 14, 12, 10, 8, 6, 4, 2};
+static const uint16_t large_p[] = {P(60), P(50), P(45), P(40), 0, 0, 0, 0, 0, 0};
+static const uint8_t large_n[] = {4, 6, 9, 12, 15, 18, 21, 24, 27, 31};
+static const uint8_t large_v[] = {15, 15, 14, 12, 11, 9, 7, 5, 3, 2};
+static const uint16_t nuke_p[] = {P(50), P(50), P(50), P(50), P(45), P(40), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const uint8_t nuke_n[] = {3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 31};
+static const uint8_t nuke_v[] = {15, 15, 15, 14, 14, 13, 12, 11, 10, 9, 8, 7, 6, 4, 3, 2};
+
+static const STDL_Sfx ym_fx[YM_KINDS] = {
+    [YM_CLICK] = TONE(click, 20),     [YM_SELECT] = TONE(select, 30),  [YM_MOVE] = TONE(move, 30),
+    [YM_DEVICE] = TONE(device, 30),   [YM_CANTDO] = TONE(cantdo, 40),  [YM_WARNING] = TONE(warning, 80),
+    [YM_DONE] = TONE(done, 50),       [YM_NANO] = TONE(nano, 20),      [YM_LASER] = TONE(laser, 20),
+    [YM_HIT] = NOISY(hit, 20),        [YM_GUN] = NOISY(gun, 20),       [YM_ROCKET] = NOISY(rocket, 30),
+    [YM_SMALL] = NOISY(small, 30),    [YM_MEDIUM] = NOISY(medium, 40), [YM_LARGE] = NOISY(large, 50),
+    [YM_NUKE] = NOISY(nuke, 60),
+};
+
+#define YM_VOICES 3
+
+static int ym;               /* nonzero on a plain ST, which plays these */
+static Chan ym_ch[YM_VOICES]; /* each voice's effect: its kind in id, left nonzero while it plays */
+
+/* As snd_play(), a kind of effect on the YM's three voices */
+static void ym_play(int kind, int prio) {
+    int v;
+    if (kind <= YM_NONE || kind >= YM_KINDS)
+        return;
+    for (v = 0; v < YM_VOICES; v++)
+        ym_ch[v].left = STDL_SfxActive(v);
+    v = pick_chan(ym_ch, YM_VOICES, kind, prio);
+    if (v < 0 || STDL_PlaySfx(&ym_fx[kind], v) < 0)
+        return;
+    ym_ch[v].prio = (int16_t)prio;
+    ym_ch[v].id = (int16_t)kind;
+    ym_ch[v].start = HZ200;
+}
+
+#endif
+
+/* ------------------------------------------------------------ the mixer */
 
 int snd_init(void) {
-    int i;
+    int i, dma = TT_ST(1, STDL_GetMachineInfo()->has_dma_sound);
+    if (!load_sounds(dma))
+        return 0;
+#if TARGET_ST
+    if (!dma) {
+        ym = 1; /* a plain ST: YM effects, and the mixer stays idle */
+        return 1;
+    }
+#endif
     for (i = 0; i < 2048; i++) {
         int v = i - 1024;
         clamp_tab[i] = (int8_t)(v < -128 ? -128 : v > 127 ? 127 : v);
     }
-    ring = tt_alloc_st(RING);
-    sbuf = tt_alloc_any(SBUF);
-    if (!ring || !sbuf)
-        return 0;
+    ring = sys_alloc_st(RING);
+    sbuf = sys_alloc_any(SBUF);
+    if (!ring || !sbuf) {
+        ring = 0; /* silent */
+        return 1;
+    }
     memset(ring, 0, RING);
     fill = 0;
     last_play = 0;
     last_ahead = 0;
     last_hz = HZ200;
-    tt_sound_loop(ring, RING, 12517);
+    sys_sound_loop(ring, RING, RATE);
     return 1;
 }
 
@@ -84,41 +213,26 @@ static void stream_close(void) {
     s_eof = 1;
 }
 
-void snd_exit(void) {
-    tt_sound_stop();
-    stream_close();
-}
-
 void snd_play(int id, int prio) {
-    int i, pick = -1;
+    int pick;
     Chan* c;
-    if (!snd_enabled || !ring || id < 0 || id >= sounds.n || !sounds.data)
+    if (!snd_enabled || id < 0 || id >= sounds.n)
         return;
-    for (i = 0; i < NCHAN; i++) {
-        c = &ch[i];
-        if (c->left > 0 && c->id == id && HZ200 - c->start < 12)
-            return; /* a volley sounds once */
+#if TARGET_ST
+    if (ym) {
+        ym_play(sounds.ym[id], prio);
+        return;
     }
-    for (i = 0; i < NCHAN; i++)
-        if (ch[i].left <= 0) {
-            pick = i;
-            break;
-        }
-    if (pick < 0) {
-        /* the one that matters least, the oldest of those */
-        for (i = 0; i < NCHAN; i++)
-            if (ch[i].prio <= prio &&
-                (pick < 0 || ch[i].prio < ch[pick].prio ||
-                 (ch[i].prio == ch[pick].prio && ch[i].start < ch[pick].start)))
-                pick = i;
-        if (pick < 0)
-            return;
-    }
+#endif
+    if (!ring || !sounds.data || (pick = pick_chan(ch, NCHAN, id, prio)) < 0)
+        return;
     c = &ch[pick];
     c->p = sounds.data + sounds.ofs[id];
     c->left = (int32_t)sounds.len[id];
+#if TARGET_TT
     c->half = !sounds.rate[id];
     c->odd = 0;
+#endif
     c->prio = (int16_t)prio;
     c->id = (int16_t)id;
     c->start = HZ200;
@@ -143,13 +257,26 @@ int snd_stream_file(const char* name) {
     if (sfh < 0)
         return 0;
     s_eof = 0;
+#if FULL_GAME
     s_half_volume = 0;
+#endif
     stream_read();
     return 1;
 }
 
 int snd_stream_busy(void) {
     return sfh >= 0 && !(s_eof && s_read >= s_written);
+}
+
+/* d[i] = t[a[i]]: t is clamp_tab's middle */
+static inline void clamp_samples(int8_t* d, const int16_t* a, const int8_t* t, int n) {
+    __asm__ volatile("subq.w #1,%2\n"
+                     "1:\tmove.w (%1)+,%%d0\n\t"
+                     "move.b (%3,%%d0.w),(%0)+\n\t"
+                     "dbra %2,1b"
+                     : "+a"(d), "+a"(a), "+d"(n)
+                     : "a"(t)
+                     : "d0", "memory");
 }
 
 /* The mixer's inner loops, each for n > 0 samples: GCC's take half as many
@@ -190,6 +317,25 @@ static inline void add_samples(int16_t* a, const int8_t* s, int n) {
                      : "d0", "memory");
 }
 
+/* The n samples mixed in acc (or silence, when nothing was) into the ring
+ * from fill on, in two runs at most, and fill moved past them */
+static inline void to_ring(const int16_t* acc, int n, int mixed) {
+    int8_t* d = ring + fill;
+    int first = RING - fill < n ? (int)(RING - fill) : n;
+    if (!mixed) {
+        memset(d, 0, (size_t)first);
+        memset(ring, 0, (size_t)(n - first));
+    } else {
+        const int8_t* ct = clamp_tab + 1024;
+        if (first > 0)
+            clamp_samples(d, acc, ct, first);
+        if (n > first)
+            clamp_samples(ring, acc + first, ct, n - first);
+    }
+    fill = (fill + n) & (RING - 1);
+}
+
+#if TARGET_TT
 /* a[2i] += s[i] and a[2i + 1] += s[i], for n pairs */
 static inline void add_doubled(int16_t* a, const int8_t* s, int n) {
     __asm__ volatile("subq.w #1,%2\n"
@@ -203,24 +349,11 @@ static inline void add_doubled(int16_t* a, const int8_t* s, int n) {
                      : "d0", "memory");
 }
 
-/* d[i] = t[a[i]]: t is clamp_tab's middle */
-static inline void clamp_samples(int8_t* d, const int16_t* a, const int8_t* t, int n) {
-    __asm__ volatile("subq.w #1,%2\n"
-                     "1:\tmove.w (%1)+,%%d0\n\t"
-                     "move.b (%3,%%d0.w),(%0)+\n\t"
-                     "dbra %2,1b"
-                     : "+a"(d), "+a"(a), "+d"(n)
-                     : "a"(t)
-                     : "d0", "memory");
-}
-
 /* Mixes n samples (n <= CHUNK) into the ring from fill on, wrapping. The
  * stream and four effects sum to within -640..639, inside clamp_tab. */
 static void mix(int n) {
     int16_t acc[CHUNK];
     int i, k, any = 0;
-    int8_t* d;
-    int first;
     /* the stream, in runs up to its ring's end */
     if (snd_stream_busy()) {
         int32_t have = s_written - s_read;
@@ -279,33 +412,101 @@ static void mix(int n) {
             c->p = p;
         }
     }
-    /* into the ring, in two runs at most */
-    d = ring + fill;
-    first = RING - fill < n ? (int)(RING - fill) : n;
-    if (!any) {
-        memset(d, 0, (size_t)first);
-        memset(ring, 0, (size_t)(n - first));
-    } else {
-        const int8_t* ct = clamp_tab + 1024;
-        if (first > 0)
-            clamp_samples(d, acc, ct, first);
-        if (n > first)
-            clamp_samples(ring, acc + first, ct, n - first);
-    }
-    fill = (fill + n) & (RING - 1);
+    to_ring(acc, n, any);
 }
+
+#else
+/* Copies n samples of one sound into the ring from fill on, wrapping, and
+ * silence after its m */
+static void copy_one(const int8_t* p, int m, int n) {
+    int first = RING - fill < n ? (int)(RING - fill) : n, k = m < first ? m : first;
+    memcpy(ring + fill, p, (size_t)k);
+    memset(ring + fill + k, 0, (size_t)(first - k));
+    if (n > first) {
+        k = m - first > 0 ? m - first : 0;
+        memcpy(ring, p + first, (size_t)k);
+        memset(ring + k, 0, (size_t)(n - first - k));
+    }
+}
+
+/* Mixes n samples (n <= CHUNK) into the ring from fill on, wrapping. The
+ * stream and four effects sum to within -640..639, inside clamp_tab; a
+ * sound alone is copied as it is. */
+static void mix(int n) {
+    int16_t acc[CHUNK];
+    int i, k, filled = 0, sources = 0, alone = -1;
+    for (k = 0; k < NCHAN; k++)
+        if (ch[k].left > 0) {
+            sources++;
+            alone = k;
+        }
+    if (snd_stream_busy()) {
+        int32_t have = s_written - s_read;
+        int m = have < n ? (int)have : n, done = 0;
+        if (!sources && SBUF - (s_read & (SBUF - 1)) >= m) {
+            /* the narration alone, in one run of its ring */
+            copy_one(sbuf + (s_read & (SBUF - 1)), m, n);
+            s_read += m;
+            if (s_eof && s_read >= s_written)
+                stream_close();
+            fill = (fill + n) & (RING - 1);
+            return;
+        }
+        while (done < m) {
+            int32_t r = s_read & (SBUF - 1);
+            int run = m - done < SBUF - r ? m - done : (int)(SBUF - r);
+            put_samples(acc + done, sbuf + r, run, 0);
+            s_read += run;
+            done += run;
+        }
+        for (i = m; i < n; i++)
+            acc[i] = 0;
+        if (s_eof && s_read >= s_written)
+            stream_close();
+        filled = 1;
+    } else if (sources == 1) {
+        /* one effect alone */
+        Chan* c = &ch[alone];
+        int m = c->left < n ? (int)c->left : n;
+        copy_one(c->p, m, n);
+        c->p += m;
+        c->left -= m;
+        fill = (fill + n) & (RING - 1);
+        return;
+    }
+    /* the effects */
+    for (k = 0; k < NCHAN; k++) {
+        Chan* c = &ch[k];
+        int m;
+        if (c->left <= 0)
+            continue;
+        m = c->left < n ? (int)c->left : n;
+        if (filled) {
+            add_samples(acc, c->p, m);
+        } else {
+            put_samples(acc, c->p, m, 0);
+            for (i = m; i < n; i++)
+                acc[i] = 0;
+            filled = 1;
+        }
+        c->p += m;
+        c->left -= m;
+    }
+    to_ring(acc, n, filled);
+}
+
+#endif
 
 void snd_update(void) {
     int32_t play, ahead, elapsed, lead;
     uint32_t now = HZ200, dt = now - last_hz;
+    if (!snd_enabled)
+        snd_stop();
     if (!ring)
         return;
     last_hz = now;
-    if (!snd_enabled) {
-        snd_stop();
-    }
     stream_read();
-    play = tt_sound_pos();
+    play = sys_sound_pos();
     elapsed = (play - last_play) & (RING - 1);
     ahead = (fill - play) & (RING - 1);
     /* what the DMA played since is silenced, so that a wait without an
@@ -321,7 +522,7 @@ void snd_update(void) {
         ahead = 64;
     }
     /* enough for the next frames: twice the last one's time, at least LEAD_MIN */
-    lead = (int32_t)(dt > 40 ? 40 : dt) * 12517 / 100;
+    lead = (int32_t)(dt > 40 ? 40 : dt) * RATE / 100;
     if (lead < LEAD_MIN)
         lead = LEAD_MIN;
     if (lead > RING - 1024)
@@ -343,12 +544,19 @@ void snd_silence(void) {
 
 void snd_stop(void) {
     int i;
+#if TARGET_ST
+    if (ym && STDL_SfxActive(-1))
+        STDL_StopSfx(-1);
+#endif
     for (i = 0; i < NCHAN; i++)
         ch[i].left = 0;
     stream_close();
+#if FULL_GAME
     music_track = -1;
+#endif
 }
 
+#if FULL_GAME
 /* A track of a kind, other than the one that played, chosen at random */
 static int pick_track(int kind) {
     static uint32_t seed = 7;
@@ -392,3 +600,4 @@ void snd_music(int battle) {
         music_missing = 1;
     }
 }
+#endif

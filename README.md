@@ -30,6 +30,7 @@ the briefing and the march on the CORE KBot base.
 - [How it works](docs/how-it-works.md): the converter and the engine
 - [Testing](docs/testing.md): scripted test runs in Hatari
 - [On a Falcon](docs/falcon.md): an experiment
+- [Total NihiliST](docs/st.md): the demo on an Atari ST
 
 The demo is the easy way in; the full game needs your own copy of Total
 Annihilation on CD.
@@ -68,6 +69,16 @@ For the full game, on a Mac or Linux:
 1. Copy `ANNIHILA.TOS` and the `DATA` folder in `dist/full` to a folder on
    your TT's hard disk and run `ANNIHILA.TOS`
 
+## Total NihiliST
+
+The same engine also builds for the Atari ST as Total NihiliST: the demo's
+three missions in ST low resolution, 320x200 in 16 colours, at half the
+TT's scale, for a 4MB Mega STE first. It plays the demo, for now. Choose
+**Total NihiliST** at the top of the
+[data converter](https://labs.neilrackett.com/ataritt-annihilattion/#st),
+or run `./build.sh --st`, and copy `NIHILIST.TOS` and its `DATA` folder (in
+`dist/st`) to your ST's hard disk. See [Total NihiliST](docs/st.md).
+
 ## Controls
 
 | Input | Action |
@@ -93,6 +104,10 @@ See [Playing](docs/playing.md) for the rest.
 - Experimental: a Falcon030 with a VGA monitor, an RGB monitor or a TV,
   and 6MB free RAM (see [On a Falcon](docs/falcon.md))
 
+Total NihiliST needs a Mega STE with TOS 2.06 and 4MB of RAM, a colour
+monitor and about 4MB of hard disk space. An STE or a plain ST with 4MB
+plays it too, more slowly.
+
 ## Build
 
 1. Install [atarist-toolkit-docker](https://github.com/neilrackett/atarist-toolkit-docker),
@@ -100,11 +115,13 @@ See [Playing](docs/playing.md) for the rest.
    `python3` with numpy and Pillow
 1. Open the command line and navigate to the project directory
 1. Run `./build.sh` to unpack and convert the demo's data and compile the
-   game, or `./build.sh --full` for the full game
+   game, `./build.sh --full` for the full game, or `./build.sh --st` for
+   Total NihiliST
 1. `ANNIHILA.TOS` and its `DATA` folder will be created in `dist`, or
-   `dist/full`
+   `dist/full`; `NIHILIST.TOS` and its own in `dist/st`
 
-`stcmd make` compiles the program alone, into `dist/ANNIHILA.TOS`.
+`stcmd make` compiles the program alone, into `dist/ANNIHILA.TOS`, and
+`stcmd make TARGET=st` into `dist/st/NIHILIST.TOS`.
 
 ## Credits
 
@@ -115,8 +132,8 @@ See [Playing](docs/playing.md) for the rest.
 - [Total Annihilation](https://en.wikipedia.org/wiki/Total_Annihilation) (1997)
   by Cavedog Entertainment, whose free demo and full game it plays
 
-AnnihilaTTion is not affiliated with or endorsed by the owners of Total
-Annihilation, whose name and content are the copyright and trademarks of
+AnnihilaTTion and Total NihiliST are not affiliated with or endorsed by
+the owners of Total Annihilation, whose name and content are the copyright and trademarks of
 their respective owners. No game data is included: it plays the demo's data
 from your own download, or the full game's from your own CDs.
 

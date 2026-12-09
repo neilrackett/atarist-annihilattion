@@ -7,6 +7,7 @@
 // worker drives it in a browser and test/convert.test.ts in Node.
 
 import type { PyodideAPI } from 'pyodide';
+import { TARGETS, type Target } from './target';
 
 /** Pinned, and the same as package.json's: the CDN serves its packages. */
 export const PYODIDE_VERSION = '314.0.7';
@@ -41,10 +42,10 @@ export async function checkInstaller(bytes: Uint8Array): Promise<string | null> 
 
 /**
  * Runs build.sh's two data steps on the installer: the archive out of it
- * (pe_resource.py), unpacked (hpi_extract.py), then converted for the TT
- * (convert.py). numpy and Pillow must already be loaded. Each line the
- * scripts print goes to log; the files the TT reads come back in name
- * order.
+ * (pe_resource.py), unpacked (hpi_extract.py), then converted for the
+ * target's machine, the TT or the ST (convert.py). numpy and Pillow must
+ * already be loaded. Each line the scripts print goes to log; the files
+ * the program reads come back in name order.
  */
 export async function convert(
 	py: PyodideAPI,
@@ -52,6 +53,7 @@ export async function convert(
 	installer: Uint8Array,
 	stage: (s: Stage) => void,
 	log: (line: string) => void,
+	target: Target = TARGETS.tt,
 ): Promise<OutFile[]> {
 	const fs = py.FS;
 	fs.mkdirTree('/tools');
@@ -76,7 +78,7 @@ export async function convert(
 
 	stage('converting');
 	// The previews are for checking the art by eye; nobody sees them here.
-	run('convert.py', '/work/data', '/work/out', '/work/previews');
+	run('convert.py', ...target.args, '/work/data', '/work/out', '/work/previews');
 
 	return (fs.readdir('/work/out') as string[])
 		.filter((name) => name !== '.' && name !== '..')

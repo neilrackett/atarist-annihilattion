@@ -4,6 +4,7 @@
 
 # build.sh [INSTALLER]
 # build.sh --full [DISC1 DISC2]
+# build.sh --st [INSTALLER]
 #
 # Builds AnnihilaTTion into dist, the folder to copy to the TT: ANNIHILA.TOS
 # and, in its DATA folder, the converted game data. Without --full, it plays
@@ -35,13 +36,24 @@
 #      films), if the converter or what was unpacked is newer.
 #   3. Compiles ANNIHILA.TOS, and copies it into dist/full, beside its DATA.
 #
+# With --st, it builds Total NihiliST, the demo on the Atari ST, STE and Mega
+# STE, into dist/st, the folder to copy to the ST: NIHILIST.TOS, compiled
+# for the 68000 (make TARGET=st), and the demo's data converted for it
+# (convert.py --st), each step as for the TT.
+#
 # Stops at the first step that fails. Needs python3 with numpy and Pillow.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$HERE
 FULL=
+ST=
+TARGET=tt PROGRAM=ANNIHILA.TOS COMPUTER=TT
 if [ "${1:-}" = --full ]; then
   FULL=1
+  shift
+elif [ "${1:-}" = --st ]; then
+  ST=1
+  TARGET=st PROGRAM=NIHILIST.TOS COMPUTER=ST
   shift
 fi
 
@@ -80,9 +92,9 @@ if [ -n "$FULL" ]; then
 else
   DEMO=$REPO/tmp/ta-demo
   SRC=$DEMO
-  OUT=$REPO/dist
-  PREVIEWS=$REPO/build/previews
-  WHAT="the demo's data (about a minute)"
+  OUT=$REPO/dist${ST:+/st}
+  PREVIEWS=$REPO/build/previews${ST:+-st}
+  WHAT="the demo's data${ST:+ for the ST} (about a minute)"
   INSTALLER=${1:-$DEMO/Total Annihilation.exe}
   SHA=5e41cf05226c274b4ac9e4398f74f6b321506bd7a4317ee1744ff7aceba34c49
 
@@ -104,7 +116,7 @@ if [ ! -f "$OUT/DATA/GAME.DAT" ] || [ -n "$(find "$HERE/tools" -name '*.py' -new
    [ -n "$(find "$SRC" -mindepth 1 -maxdepth 1 -type d -newer "$OUT/DATA/GAME.DAT" 2>/dev/null)" ]; then
   echo "Converting $WHAT..."
   mkdir -p "$OUT/DATA"
-  python3 "$HERE/tools/convert.py" "$SRC/data" "$OUT/DATA" "$PREVIEWS"
+  python3 "$HERE/tools/convert.py" ${ST:+--st} "$SRC/data" "$OUT/DATA" "$PREVIEWS"
 fi
 
 cd "$HERE"
@@ -112,13 +124,13 @@ if [ ! -f extern/stdl/include/stdl/stdl.h ] || [ ! -f extern/stdl/lib/xpad/src/x
   git submodule update --init --recursive
 fi
 if [ "${CROSS:-stcmd}" = direct ]; then
-  make
+  make TARGET=$TARGET
 else
-  STCMD_NO_TTY=1 STCMD_QUIET=1 stcmd make
+  STCMD_NO_TTY=1 STCMD_QUIET=1 stcmd make TARGET=$TARGET
 fi
 if [ -n "$FULL" ]; then
   cp "$REPO/dist/ANNIHILA.TOS" "$OUT/ANNIHILA.TOS"
 fi
 echo
-echo "Done: copy ANNIHILA.TOS and the DATA folder in $OUT to the TT (for example to C:\\ANNIHILA) and run ANNIHILA.TOS."
+echo "Done: copy $PROGRAM and the DATA folder in $OUT to the $COMPUTER (for example to C:\\${PROGRAM%.TOS}) and run $PROGRAM."
 du -sh "$OUT/DATA"

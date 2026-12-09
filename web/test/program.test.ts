@@ -5,7 +5,8 @@
 
 import { unzipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PROGRAM, PROGRAM_URL, fetchProgram } from '../src/core/program';
+import { fetchProgram } from '../src/core/program';
+import { TARGETS, programUrl } from '../src/core/target';
 import { buildZip } from '../src/core/zip';
 
 const TOS = new Uint8Array(64);
@@ -17,22 +18,22 @@ describe('fetchProgram', () => {
 	it('returns a TOS program', async () => {
 		const fetch = vi.fn(async () => new Response(TOS));
 		vi.stubGlobal('fetch', fetch);
-		expect(await fetchProgram()).toEqual(TOS);
-		expect(fetch).toHaveBeenCalledWith(PROGRAM_URL, { cache: 'no-store' });
+		expect(await fetchProgram(programUrl(TARGETS.tt))).toEqual(TOS);
+		expect(fetch).toHaveBeenCalledWith(programUrl(TARGETS.tt), { cache: 'no-store' });
 	});
 
 	it('returns null for anything else', async () => {
 		vi.stubGlobal('fetch', async () => new Response('<html>'));
-		expect(await fetchProgram()).toBeNull();
+		expect(await fetchProgram(programUrl(TARGETS.tt))).toBeNull();
 		vi.stubGlobal('fetch', async () => new Response(TOS, { status: 404 }));
-		expect(await fetchProgram()).toBeNull();
+		expect(await fetchProgram(programUrl(TARGETS.st))).toBeNull();
 	});
 
 	it('returns null when the fetch is refused', async () => {
 		vi.stubGlobal('fetch', async () => {
 			throw new TypeError('Failed to fetch');
 		});
-		expect(await fetchProgram()).toBeNull();
+		expect(await fetchProgram(programUrl(TARGETS.tt))).toBeNull();
 	});
 });
 
@@ -41,7 +42,12 @@ describe('buildZip', () => {
 
 	it('puts the program beside DATA', () => {
 		const names = Object.keys(unzipSync(buildZip(files, TOS)));
-		expect(names.sort()).toEqual([`ANNIHILA/${PROGRAM}`, 'ANNIHILA/DATA/GAME.DAT']);
+		expect(names.sort()).toEqual(['ANNIHILA/ANNIHILA.TOS', 'ANNIHILA/DATA/GAME.DAT']);
+	});
+
+	it("names the ST's folder and program its own way", () => {
+		const names = Object.keys(unzipSync(buildZip(files, TOS, TARGETS.st)));
+		expect(names.sort()).toEqual(['NIHILIST/DATA/GAME.DAT', 'NIHILIST/NIHILIST.TOS']);
 	});
 
 	it('leaves it out when there is none', () => {

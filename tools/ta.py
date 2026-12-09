@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Readers for the Total Annihilation demo's file formats, for the TT converter.
+"""Readers for Total Annihilation's file formats, for the converter.
 
 Each reader returns plain Python values: TDF sections as nested dicts with
 lower-case keys, GAF frames as (width, height, x, y, pixels) with palette

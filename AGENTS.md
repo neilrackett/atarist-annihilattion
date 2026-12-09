@@ -6,8 +6,13 @@ CDs, with The Core Contingency's and Battle Tactics' from theirs when they
 are there, in TT medium (640x480, 16 colours). It is a small engine of its
 own, written in C for the 68030, plus a Python converter that turns the
 game's data into what the engine reads; the demo, the full game and its
-expansions convert to the same files, and one program plays any of them. This file holds the
-rules and the lessons that the docs don't: read the docs for what things are.
+expansions convert to the same files, and one program plays any of them.
+
+The same source builds Total NihiliST, the engine for the Atari ST: the
+demo's three missions in ST low (320x200, 16 colours) at half the TT's
+scale, for a 4 MB Mega STE first, built for the 68000 (`make TARGET=st`)
+from data the converter writes with `--st`. This file holds the rules and
+the lessons that the docs don't: read the docs for what things are.
 
 | For | Read |
 | --- | --- |
@@ -16,6 +21,7 @@ rules and the lessons that the docs don't: read the docs for what things are.
 | the converter and the engine, file by file | [docs/how-it-works.md](docs/how-it-works.md) |
 | test scripts and their commands | [docs/testing.md](docs/testing.md) |
 | the Falcon experiment | [docs/falcon.md](docs/falcon.md) |
+| Total NihiliST, the ST's build | [docs/st.md](docs/st.md) |
 
 ## Rules
 
@@ -24,15 +30,26 @@ rules and the lessons that the docs don't: read the docs for what things are.
 - **No game data in Git**: not the installer, not the unpacked or converted
   data, not a test fixture. `dist/`, `build/` and `tmp/` are ignored for
   this reason.
-- **Folders**: build artifacts in `build/`; only what the TT needs in `dist/`
-  (`ANNIHILA.TOS`, and the demo's data in `dist/DATA`) and `dist/full` (the
-  full game's, its data in `dist/full/DATA`);
+- **Folders**: build artifacts in `build/` (each target's objects in
+  `build/tt` and `build/st`); only what the machines need in `dist/`
+  (`ANNIHILA.TOS`, and the demo's data in `dist/DATA`), `dist/full` (the
+  full game's, its data in `dist/full/DATA`) and `dist/st` (`NIHILIST.TOS`
+  and the ST's data in `dist/st/DATA`);
   the demo, the CDs' images and what they unpack to, test runs and TOS
   images in `tmp/` (`tmp/ta-demo`, `tmp/disks`, `tmp/ta-full`, its
-  expansions in `tmp/ta-full/cc` and `bt`, `tmp/runs`, `tmp/tos`). Nothing points at other checkouts on Neil's computer.
+  expansions in `tmp/ta-full/cc` and `bt`, `tmp/runs`, `tmp/tos`). Nothing
+  points at other checkouts on Neil's computer.
 - **The TT comes first**, in code and docs. The Falcon is an experiment and a
   base for later. There is **one binary** for both: STDL and `src/tt.c`
   handle their differences at run time.
+- **Total NihiliST is the same source** built for the ST. `src/target.h`
+  says which (`TARGET_ST`, `TARGET_TT`, `FULL_GAME`, and `TT_ST(tt, st)` for
+  a value each, `BF_SHIFT` for the battlefield's scale); `src/sys.h` is
+  the machine, `src/sys.c` what both share, `src/tt.c` the TT's and
+  `src/st.c` the ST's. For the ST the Mega STE comes first: 68000 at 16 MHz
+  with its cache, a blitter, DMA sound, 4 MB. An STE or a plain ST is a
+  bonus, from the same binary. Keep a change to the shared code right for
+  both, and test both (below).
 - **STDL runs the machine** (`extern/stdl`, a submodule): the screen, the
   pages, the keyboard and mouse, sound, and the drawing but the units'
   sprites. Change STDL itself in the submodule, by its own `AGENTS.md`.
@@ -42,10 +59,12 @@ rules and the lessons that the docs don't: read the docs for what things are.
 - **Docs wording**:
   - Open Annihilation is credited as the inspiration, and only that. Never
     write that this began or "started life" inside it: no code came from it.
-  - Leave Hatari's speed against a real TT out of the docs, and any figures
-    estimated from it. Real-TT numbers go in only once measured on Neil's TT.
-  - The tagline is "Total Annihilation engine for the Atari TT"; elsewhere
-    make it clear that it plays the demo, for now.
+  - Leave Hatari's speed against a real TT or ST out of the docs, and any
+    figures estimated from it. Real numbers go in only once measured on
+    Neil's TT, or on a real Mega STE.
+  - The tagline is "Total Annihilation engine for the Atari TT", and Total
+    NihiliST's "Total Annihilation engine for the Atari ST"; elsewhere make
+    it clear that the ST's plays the demo, for now.
   - Write as the rest of the docs do: plain British English, short
     sentences, no marketing.
 
@@ -54,28 +73,39 @@ rules and the lessons that the docs don't: read the docs for what things are.
 ```
 ./build.sh                       # unpack and convert the demo, then compile
 ./build.sh --full                # the full game, from the CDs in tmp/disks, into dist/full
+./build.sh --st                  # Total NihiliST: the demo for the ST, into dist/st
 STCMD_NO_TTY=1 stcmd make        # compile dist/ANNIHILA.TOS only (agents, CI)
+STCMD_NO_TTY=1 stcmd make TARGET=st   # compile dist/st/NIHILIST.TOS only
 ```
 
 gcc 13 `m68k-atari-mintelf` with mintlib, through `stcmd`
 ([atarist-toolkit-docker](https://github.com/neilrackett/atarist-toolkit-docker)),
-and STDL built by the same compiler (`extern/stdl`: `git submodule update
---init --recursive`, which `build.sh` does when it is missing; `make` builds
-its `libstdl-elf.a`). Keep the build free of warnings, STDL's included. The
+and STDL built by the same compiler for the same CPU (`extern/stdl`: `git
+submodule update --init --recursive`, which `build.sh` does when it is
+missing; `make` builds its `libstdl-elf.a` into `build/tt` or `build/st`).
+Keep the build free of warnings, both targets' and STDL's. The
 converter needs `python3` with numpy and Pillow, and ffmpeg for the full
 game's films (they are left out without it). `build.sh` converts again
 whenever a `tools/*.py` is newer than `GAME.DAT`; the demo takes about a
-minute, the full game about half an hour. `OA_ONLY=ac05,cc12` converts only
+minute (the ST's half a minute), the full game about half an hour.
+`OA_ONLY=ac05,cc12` converts only
 those missions and their worlds, to try things out quickly (into another
 folder: the result is incomplete).
 
 ## Test
 
 `tools/test_hatari.sh NAME SCRIPT [SECONDS]` runs a script headless; the log is
-`tmp/runs/NAME/OALOG.TXT`, which ends in `result N` for a mission.
+`tmp/runs/NAME/hd/OALOG.TXT`, which ends in `result N` for a mission.
 `MACHINE=falcon` runs the Falcon (`MONITOR=rgb` or `tv` for its RGB
-mode), `PRG=` another build, `PROF=1` writes a profile for
-`tools/profsum.py`, `CLOCK=16` runs the CPU at 16 MHz.
+mode), `MACHINE=megaste`, `ste` or `st` Total NihiliST from `dist/st`
+(TOS 2.06 from `tmp/tos/tos206uk.img`, 4 MB; `MEM=` another size),
+`PRG=` another build, `PROF=1` writes a profile for `tools/profsum.py`,
+`CLOCK=16` runs the CPU at 16 MHz.
+
+The scripts in `tests/` that click are the TT's; the ST's are in
+`tests/st/`, with the ST's screen pixels: the battlefield's where the TT's
+were, halved, and 20 rows higher, as the ST's view is shorter; the
+minimap's its own. The scripts that don't click are the same for both.
 
 **Before committing a change to the simulation that should not change what
 happens**, run scripts that are `fast` from their first line with both
@@ -83,10 +113,19 @@ builds and compare their `units` lines, which give every unit's place and
 hit points. A script that starts at 15 ticks a second runs differently
 whenever a frame takes longer.
 
-What each script should end with, on the TT and the Falcon alike:
+What each script should end with, on the TT, the Falcon and the ST alike:
 `m1_gate`, `win2` and `win3` win (`result 1`); `long2` and `m2_attack` lose
 (`result -1`); every other mission script ends at `result 0`; `menu` has no
-result.
+result. The ST's `menu_win` plays mission 3 from the menus and wins it:
+`game_run returned 1`, and its last screenshot is the single player menu
+saying the demo is won.
+
+A script's `key` command hands the game a key without the keyboard. To
+press one through the machine's own (STDL's IKBD handler, which is what
+failed on a real TT once), write to the run's fifo while it plays:
+`echo "hatari-event keypress 0x01" > tmp/runs/NAME/fifo` presses Esc by
+its scancode, `keypress q` the key with that character. Esc then Q quits
+a mission.
 
 For the full game, `tools/test_missions.sh tests/full/look.txt` runs a
 script on each of its 50 missions (`DATA=dist/full`), or those named; each
@@ -96,10 +135,13 @@ must load and play to its end without failing.
 same:
 
 - Keep a build of the last commit to compare against:
-  `git archive HEAD src Makefile | tar -x -C build/old`, then
-  `stcmd make` in `build/old`.
+  `git archive HEAD src Makefile | tar -x -C build/old` and
+  `cp -R extern build/old` (STDL, which `git archive` leaves out), then
+  `stcmd make` and `stcmd make TARGET=st` in `build/old`.
 - Battle screenshots must stay pixel-identical: run the same script with
-  both builds (`PRG=build/old/dist/ANNIHILA.TOS`) and compare the PNGs.
+  both builds (`PRG=build/old/dist/ANNIHILA.TOS`, or
+  `PRG=build/old/dist/st/NIHILIST.TOS` with `MACHINE=megaste`) and compare
+  the PNGs.
 - The `check` command logs where the composite differs from the background
   with the units drawn on it afresh, and the screen from the composite.
   Outside what the frame drew over the units (shots, effects, boxes), the
@@ -108,6 +150,8 @@ same:
 
 **Timing**: `stats` logs the draw and simulation milliseconds and each
 stage's share; `fps1`, `fps3`, `scroll` and `battle` are the ones to watch.
+The log's `worst` line gives the slowest tick and frame; watch it on the
+ST, as the averages hide such ticks.
 
 - Run timed scripts **one at a time**. Runs in parallel are not
   repeatable; runs one after another give the same figures every time.
@@ -144,12 +188,15 @@ stage's share; `fps1`, `fps3`, `scroll` and `battle` are the ones to watch.
   their units are drawn, and the rest goes over them. Each screen copies
   the cells marked since it was last drawn (`comp_marks()` keeps three
   frames'), or the whole view after the camera moves. That holds because
-  `tt_flip()` waits for a blank when a frame took less than one. Without
+  `sys_flip()` waits for a blank when a frame took less than one. Without
   the wait, the next frame replaced the last screen before it was seen,
   the screen on show stayed there, and when it came round again its marks
   were gone, so it copied the whole view: a faster simulation made the
   drawing slower. Anything new drawn on the composite that is not a unit
-  is drawn after the units, and marked.
+  is drawn after the units, and marked: `comp_blit()`, `comp_fill()`,
+  `comp_rect()`, `comp_line()` and `comp_text()` mark what they cover, so
+  an overlay cannot forget to and leave a smear only `check` would show.
+  `comp_draw()` is the units' own, unmarked.
 - **The interface draws only what changed**, into `ui`, and each screen
   copies the parts it lacks. The bars are three parts (metal, energy and
   the line below the battlefield), each with its own key and box. The
@@ -163,7 +210,7 @@ stage's share; `fps1`, `fps3`, `scroll` and `battle` are the ones to watch.
   lists (the STDL lessons below), and the mixer's inner loops
   (`put_samples()` and those after it) are assembly: GCC's took more than
   twice the instructions, and the mixer twice the time. Look at the object
-  code (`m68k-atari-mintelf-objdump -d build/game.o`) before trusting a
+  code (`m68k-atari-mintelf-objdump -d build/tt/game.o`) before trusting a
   loop.
 - **DMA sound reads only ST-RAM.** The narration and the music are too long
   to keep there at 12517 Hz, so `snd_stream_file()` reads them from the disk
@@ -279,10 +326,11 @@ stage's share; `fps1`, `fps3`, `scroll` and `battle` are the ones to watch.
 - **TOS loads the program on any even address.** In Hatari it lands 2
   bytes past a long, so every long in its data, on its stack and in its
   blocks from `Mxalloc` straddled two of the bus's. `main()` runs the game
-  on a stack rounded down to 16 bytes (`tt_call_aligned()`), and
-  `tt_alloc_st()` and `tt_alloc_any()` give blocks on 16-byte boundaries:
+  on a stack rounded down to 16 bytes (`sys_call_aligned()`), and
+  `sys_alloc_st()` and `sys_alloc_any()` give blocks on 16-byte boundaries:
   drawing and the simulation each took 4 to 7% less. Putting `units[]` on
-  a boundary as well made no difference.
+  a boundary as well made no difference. A 68000 reads a long on any even
+  address as fast, so the ST's `sys_call_aligned()` just calls.
 - **Supervisor mode is STDL's.** `STDL_Init()` enters it and `STDL_Quit()`
   leaves it at whatever stack depth it is called from, so the game calls no
   `Super()` of its own (one would drop to user mode, and the low memory it
@@ -340,8 +388,8 @@ change was held to drawing the same pixels in no more time.
   front page, which is the size of TT medium's: TT low (320x480), or its
   like on a Falcon's VGA, a film line on every other line; on a Falcon's
   RGB monitor or TV, 320x200 with the VIDEL's window opened 40 half-lines
-  at each end to 240, a film line on each (`tt_film_mode()` says which).
-  `tt_film_end()` puts STDL's mode back, and on a Falcon the window's lines
+  at each end to 240, a film line on each (`sys_film_mode()` says which).
+  `sys_film_end()` puts STDL's mode back, and on a Falcon the window's lines
   as STDL had opened them. A film draws only the groups that change, where
   STDL's 256-colour screen would copy each changed row to the line below at
   every flip on a TT.
@@ -360,18 +408,109 @@ change was held to drawing the same pixels in no more time.
     medium) would avoid the copy and the look, but is a new screen for this
     game's films alone; measure the films on a real TT before building one.
     A Falcon's RGB and TV, once the reason, play the films through
-    `tt_film_mode()` now.
-- **The colours change with a flip.** `tt_set_palette()` keeps the colours
-  for the next `tt_flip()`, which shows the old page in black for a frame,
+    `sys_film_mode()` now.
+- **The colours change with a flip.** `sys_set_palette()` keeps the colours
+  for the next `sys_flip()`, which shows the old page in black for a frame,
   then the new page in its colours, so that neither shows in the other's.
 - **STDL is built by gcc 13 too** (`libstdl-elf.a`), for the 68030, as the
   game is.
+
+## Total NihiliST: lessons
+
+The lessons above hold for the ST's build too: the rings, the marks, the
+interface drawn only where it changed, the explored map, the per-call
+costs. What is the ST's own:
+
+- **The demo, and nothing else.** `FULL_GAME` is the TT's alone: the
+  campaigns' progress, the skirmish computer, the CD's music, the films and
+  the expansions are left out of the ST's program, and the converter
+  writes the demo for it (`--st`). The files keep their layouts, with the
+  TT's fields where the ST has none.
+- **Two scales.** The simulation keeps TA's pixels on both, so that it
+  plays the same. On the ST everything drawn is at half: `camx`, `camy`,
+  `mapw`, `maph`, the rings and the screen are battlefield pixels, two of
+  TA's each way. `BF()` takes TA's to the battlefield's, `WORLD()` back
+  (both nothing on the TT, from `BF_SHIFT` in `target.h`); clicks, boxes and the sim's view go through
+  `WORLD()`, everything drawn through `BF()`. The converter draws the art
+  at half (`render3do`'s `scale`, `half()` for the GAFs and the map), but
+  keeps a unit's `radius` and `top` in TA's pixels.
+- **The layout is the TT's halved** (`TT_ST()` in `game.c` and `main.c`),
+  the view cut to 256x168 to fit 200 rows: the side panel 64 wide with the
+  minimap (64x64 at most) at its top, the bars 16 rows above and below. The
+  panels' picture is TA's halved, less the rows under the view the TT shows
+  and the ST doesn't.
+- **The rings are 16 groups by 176 rows**: whole cells, so a few rows more
+  than the view. `bg_render()` stops at the map's last row, as the rings
+  can reach past it. A cell row's marks are the low 16 bits of a word.
+- **The terrain is an STDL tileset** over the mission's tiles, drawn by
+  `STDL_BlitTile()` with the clip set to the area. A 16x16 tile is only
+  128 bytes, and a copy in an `STDL_BlitRects()` list cost twice as much
+  in set-up; drawing the whole view afresh (a jump on the minimap) went
+  from about 225 ms to 137 with this and the fog's patterns shared
+  between neighbouring cells.
+- **The fog's tiles are 16 pixels**, so a sight cell is one 16x16 cell of
+  the rings, and each cell is a quarter of four tiles: the ST's
+  `fog_rows()` takes each half of a cell's rows from two tiles, a byte
+  each (`common.fog`: 8 rows a quarter).
+- **The text is the ST's own 6x6 font**, from its ROM through Line-A,
+  made into the engine's glyphs with a shadow by `st.c` at start-up.
+- **Sound is all 6258 Hz.** The converter makes the effects and the
+  narration at the DMA's lowest rate, so the mixer moves half the TT's
+  samples and doubles none.
+- **No DMA sound: YM effects.** A plain ST plays a short effect on its YM
+  chip in each sound's place, through STDL's `STDL_PlaySfx()`, which steps
+  it on the VBL: the mixer stays idle, and there is no narration. The
+  converter sorts TA's sounds into kinds by their names (`YM_KINDS` in
+  `convert.py`, `YM_*` in `data.h`: clicks, selections, orders, buildings,
+  refusals, warnings, lasers, guns, rockets, explosions by size) and writes
+  each one's in its record of `SOUNDS.DAT`, for both targets; a plain ST
+  reads the records alone. `snd.c` holds the effects, and plays them on
+  the chip's three voices by the mixer's rules (`pick_chan()`): a volley
+  once, the oldest that matters least cut off. `snd.c` alone asks whether
+  there is DMA sound. The noise generator is one for the whole chip, so
+  two noisy effects at once both take the noise last set.
+- **A 68000 multiplies 16 bits by 16.** GCC calls `__mulsi3` or `__divsi3`
+  (hundreds of cycles) for any product it cannot see is 16-bit, and drops
+  an `(int16_t)` cast when it knows the range, so the casts don't help.
+  `mul16()`, `mulu16()` and `divu16()` in `sim.h` are `muls.w`, `mulu.w`
+  and `divu.w`, on both targets: use them where both sides fit, as
+  `dist()`, `within()`, `angle_of()` and the sprites' rows do, or a table
+  of rows (`brow`, `crow`). Look at the object code
+  (`m68k-atari-mintelf-objdump -d build/st/sim.o`) for `__mulsi3` before
+  trusting a hot loop. Where only a distance's size matters, compare its
+  square (`within()`, `sq_dist()`): `dist()`'s square root in
+  `move_step()` alone was 2% of a battle on the ST.
+- **A byte stored through a pointer can be any global.** GCC reads every
+  global again after one, so a hot loop that writes `uint8_t` arrays (the
+  path search's marks) keeps what it reads in locals and writes the
+  globals back after. `path_run()` does so, with its queue in place and
+  its eight neighbours written out: a cell went from about 9600 cycles to
+  6000 on the ST. `PATH_BUDGET` is 100 cells a tick there, not the TT's
+  250, so that sending units far no longer makes a tick of over 100 ms.
+- **The selection boxes are one batch** on the ST. Each box's corners and
+  health bar are spans; `draw_selection()` keeps them in `sel_box[]`, and
+  `flush_selection()` draws them all, a piece at a time, in four STDL
+  calls. A call each cost more than the boxes' pixels. The TT draws its
+  own as it goes.
+- **TOS 2.06 has no `Mxalloc`**: memory is `Malloc`, and all of it is
+  ST-RAM.
+- **4 MB is the target.** `NEED_KB` in `st.c` is what the game needs
+  beside STDL's screens, measured from mission 3 (the most) with the
+  sounds and the sprite cache's least, with room to spare; `sys_init()`
+  asks for it. A 4 MB machine has 3.2 MB free, so there is room: keep
+  `NEED_KB` in step when a mission's needs grow. The log gives the free
+  memory after each load.
 
 ## The converter: rules
 
 - **Its output is the contract.** `build.sh` and the web converter run the
   same `tools/*.py` and must make byte-identical files. `src/data.h` mirrors
   the layouts: change both together.
+- **One converter, two targets.** `convert.py --st` writes the ST's data:
+  `set_target()` sets its budgets (`MISSION_BUDGET`, `MISSION_TOTAL`,
+  `MAX_TILES`), its scale (`TILE`, `PIC`, `BF_SCALE`) and its narration's
+  rate. Keep them in step with `data.h`'s and the engine's for that
+  target, and check both targets' output after a change.
 - **It must not depend on the platform:**
   - Sort every directory listing; Pyodide's filesystem lists files in a
     different order from the Mac's.
@@ -381,10 +520,11 @@ change was held to drawing the same pixels in no more time.
   - Sounds are filtered before resampling with `np.convolve` on `int64`, so
     that no platform's summation order can change a byte.
 - `cd web && pnpm test` converts `tmp/ta-demo/Total Annihilation.exe`
-  through Pyodide in Node, about two minutes, and checks every file against
-  `dist/DATA`. It skips itself without the installer, as on GitHub's runners.
-  Run it after any change to `tools/*.py`. The web converter does the demo
-  only; the full game's CDs and films are `build.sh --full`'s.
+  through Pyodide in Node, for each target, about three minutes, and checks
+  every file against `dist/DATA` and `dist/st/DATA`. It skips a target
+  without the installer or its data, as on GitHub's runners. Run it after
+  any change to `tools/*.py`. The web converter does the demo only; the
+  full game's CDs and films are `build.sh --full`'s.
 - TA's data has its typos: numbers such as `3.6.`, a script moving a unit
   to x 81200. Read it forgivingly, and keep what it says within range.
 - **Check what a value means against what the game tells the player.** A
@@ -414,23 +554,28 @@ change was held to drawing the same pixels in no more time.
 ## The web converter
 
 `web/` is a Vite and TypeScript page in the style of Neil's RExtract
-(web-rextract): the same layout, theme switch, worker and stored zip. It loads
-Pyodide (pinned in `web/src/core/convert.ts` and `web/package.json`; change
-both) from jsDelivr, with numpy and Pillow, and bundles `tools/*.py` into its
-worker. `pnpm run dev` serves it locally. It converts the data, and puts
-`ANNIHILA.TOS` in the zip from
-`downloads.neilrackett.com/ataritt-annihilattion/ANNIHILA.TOS`, which counts
-every download of it and lets only `labs.neilrackett.com` fetch it. So it
-fetches once a conversion, not when the page loads; served anywhere else, as
-by `pnpm run dev`, the zip has the data alone and the page points to
-[neilrackett.com/atarist/ataritt-annihilattion](https://neilrackett.com/atarist/ataritt-annihilattion).
+(web-rextract): the same layout, theme switch, worker and stored zip. Its
+two tabs, AnnihilaTTion and Total NihiliST, choose the target
+(`web/src/core/target.ts`): its words, the converter's arguments, the
+folder and the program in the zip. The choice is kept, and `#tt` or `#st`
+in the address picks one. It loads Pyodide (pinned in
+`web/src/core/convert.ts` and `web/package.json`; change both) from
+jsDelivr, with numpy and Pillow, and bundles `tools/*.py` into its worker.
+`pnpm run dev` serves it locally. It converts the data, and puts
+`ANNIHILA.TOS` or `NIHILIST.TOS` in the zip from
+`downloads.neilrackett.com/ataritt-annihilattion/`, which counts every
+download and lets only `labs.neilrackett.com` fetch them. So it fetches
+once a conversion, not when the page loads; served anywhere else, as by
+`pnpm run dev`, the zip has the data alone and the page points to
+[neilrackett.com/atarist/ataritt-annihilattion](https://neilrackett.com/atarist/ataritt-annihilattion)
+or [neilrackett.com/atarist/atarist-nihilist](https://neilrackett.com/atarist/atarist-nihilist).
 
 ## Workflows
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `release.yml` | push to `main` | builds `ANNIHILA.TOS` onto the `latest` release and moves the `latest` tag |
-| `pr.yml` | pull requests | builds, nothing more |
+| `release.yml` | push to `main` | builds `ANNIHILA.TOS` and `NIHILIST.TOS` onto the `latest` release and moves the `latest` tag |
+| `pr.yml` | pull requests | builds both, nothing more |
 | `pages.yml` | push to `main` touching `web/`, `tools/*.py` or itself | tests and builds `web/` and publishes it to `gh-pages`, served at [labs.neilrackett.com/ataritt-annihilattion](https://labs.neilrackett.com/ataritt-annihilattion/) |
 
 `release.yml` and `pr.yml` ignore pushes that touch only the docs or

@@ -4,18 +4,20 @@
 
 # test_hatari.sh NAME TESTFILE [SECONDS]
 #
-# Runs the program headless in Hatari as the target TT (hatari_tt.sh),
-# fast-forwarded, with the converted data and TESTFILE as OATEST.TXT, until
-# the script ends or SECONDS of host time pass. The run's folder is
-# tmp/runs/NAME: its OALOG.TXT is the program's log, and every
-# SHOT*.RAW the script took is also written as PNG.
+# Runs the program headless in Hatari as MACHINE (hatari.sh: the TT unless
+# it says otherwise), fast-forwarded, with the converted data and TESTFILE
+# as OATEST.TXT, until the script ends or SECONDS of host time pass. The
+# run's folder is tmp/runs/NAME: its OALOG.TXT is the program's log, and
+# every SHOT*.RAW the script took is also written as PNG.
 #
-# Environment: as hatari_tt.sh, and DATA (the game's folder, whose DATA
-# folder holds the data; default: dist), PRG (the program, default:
-# dist/ANNIHILA.TOS), FAST (default on).
+# Environment: as hatari.sh, and DATA (the game's folder, whose DATA
+# folder holds the data; default: dist, or dist/st for an ST), PRG (the
+# program, default: the one in that folder, ANNIHILA.TOS or NIHILIST.TOS),
+# FAST (default on), PROF (a profile, from when the mission is loaded
+# until the script ends or says "say profile").
 set -u
 NAME=$1; TEST=$2; SECS=${3:-300}
-. "$(dirname "$0")/hatari_tt.sh"
+. "$(dirname "$0")/hatari.sh"
 DATA=${DATA:-$GAME}
 R=$REPO/tmp/runs/$NAME
 rm -rf "$R"; mkdir -p "$R/hd/DATA"
@@ -26,12 +28,12 @@ for f in "$DATA"/DATA/*; do
   [ "${f##*/}" = PROGRESS.DAT ] && continue
   ln "$f" "$R/hd/DATA/" 2>/dev/null || cp "$f" "$R/hd/DATA/"
 done
-cp "${PRG:-$GAME/ANNIHILA.TOS}" "$R/hd/ANNIHILA.TOS"
+cp "${PRG:-$GAME/$PROGRAM}" "$R/hd/$PROGRAM"
 cp "$TEST" "$R/hd/OATEST.TXT"
 : > "$R/hatari.cfg"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$HATARI" --configfile "$R/hatari.cfg" \
   "${HATARI_FLAGS[@]}" --fast-forward ${FAST:-on} --sound 44100 --statusbar off --alert-level fatal --conout 2 --cmd-fifo "$R/fifo" \
-  --harddrive "$R/hd" --auto 'C:\ANNIHILA.TOS' --screenshot-dir "$R" > "$R/log" 2>&1 &
+  --harddrive "$R/hd" --auto "C:\\$PROGRAM" --screenshot-dir "$R" > "$R/log" 2>&1 &
 HP=$!
 if [ -n "${PROF:-}" ]; then
   # profile from when the mission is loaded until the script ends
@@ -39,9 +41,11 @@ if [ -n "${PROF:-}" ]; then
   echo "hatari-debug symbols prg" > "$R/fifo"
   echo "hatari-debug profile on" > "$R/fifo"
 fi
+# a profile ends where the script says "say profile", if it does, while
+# the program still runs
 for i in $(seq 1 $((SECS * 2))); do
   kill -0 $HP 2>/dev/null || break
-  grep -aq "game_run returned\|script ran out" "$R/hd/OALOG.TXT" 2>/dev/null && { sleep 1; break; }
+  grep -aq "game_run returned\|script ran out\|^profile" "$R/hd/OALOG.TXT" 2>/dev/null && { sleep 1; break; }
   sleep 0.5
 done
 if [ -n "${PROF:-}" ]; then

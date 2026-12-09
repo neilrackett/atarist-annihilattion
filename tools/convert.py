@@ -1,22 +1,32 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Converts Total Annihilation's game data, the demo's or the full game's, for
-the Atari TT.
+"""Converts Total Annihilation's game data for AnnihilaTTion on the Atari
+TT, the demo's or the full game's, or with --st the demo's for Total
+NihiliST on the Atari ST, STE and Mega STE.
 
-usage: convert.py DATA_DIR OUT_DIR [PREVIEW_DIR]
+usage: convert.py [--st] DATA_DIR OUT_DIR [PREVIEW_DIR]
 
 DATA_DIR is the demo's TADemo.hpi unpacked by hpi_extract.py, or the full
 game's data unpacked from its CDs by cd_extract.py, whose music/ and video/
 folders beside it are converted too. The missions are those the campaigns
 in camps/ list and whose maps are there. Each world (an OTA's planet) has a
-palette of its own. OUT_DIR receives the files the TT program reads, all
-big-endian:
+palette of its own.
+
+For the ST everything is drawn at half the size it is in the game, for a
+320x200 screen. The game's coordinates stay as TA's: a pixel of the art is
+two of the battlefield's, so the simulation and everything it reads
+(ranges, speeds, sizes) are as on the TT, and only the drawing is halved.
+The ST has no expansions, skirmishes, music or films.
+
+OUT_DIR receives the files the program reads, all big-endian:
 
   GAME.DAT      the campaigns, their missions and the music
   UNITS.DAT     the weapon and unit tables, and the units' wrecks
-  COMMON.DAT    the font and the fog's edges
-  SOUNDS.DAT    sound effects, signed 8-bit at 12517 or 6258 Hz
+  COMMON.DAT    the font and the fog's edges (the ST's: the fog's alone,
+                as its text is its own 6x6 font)
+  SOUNDS.DAT    sound effects, signed 8-bit at 12517 or 6258 Hz (the ST's
+                all at 6258 Hz), and a YM effect for each, for a plain ST
   WORLDn.DAT    world n's palette, effects, cursors and titles
   WORLDn.SPR    every unit's sprites, wreck and build picture in world n's
                 colours, which the game reads as it needs them
@@ -24,9 +34,10 @@ big-endian:
                 buttons in world n's colours, Arm's and Core's
   AC01.DAT ..   each mission's map, features, objectives, scripts and units
   AC01.TXT, AC01.SND, AC01.IMG  its briefing's text, narration (signed
-                8-bit at 12517 Hz) and loading picture
+                8-bit at 12517 Hz, the ST's at 6258 Hz) and loading picture
   TITLE.IMG, SINGLE.IMG, BRIEFARM.IMG, BRIEFCOR.IMG  full-screen pictures
-                with their own palettes
+                with their own palettes (TA's 640x480 made 320x200 for the
+                ST)
   MUSIC02.SND ..  the CD's music, signed 8-bit at 12517 Hz (the full game)
   FILM1.DAT, FILM1.SND ..  the films, for TT low resolution, and their
                 sound (the full game, with ffmpeg to decode them): 1 the
@@ -48,7 +59,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ta, quant, render3do
 
-TICKS = 15                  # simulation ticks a second on the TT
+TICKS = 15                  # simulation ticks a second
 TA_FRAMES = 30              # the original's ticks a second
 DIRS = 16                   # directions a mobile unit is drawn in
 MAX_UNITTYPES = 320         # data.h's limit, and the bits of a mission's allowed list
@@ -66,7 +77,28 @@ MISSION_TOTAL = 2158 * 1024
 SKIRMISH_TILES = 1000       # the fewest tiles a skirmish map may be cut to
 MIN_TILES = 300             # and a campaign mission's
 FEAT_NONE, FEAT_WRECK = 0xFFFFFFFF, 0xFFFFFFFE      # data.h's: a feature with no sprite, a unit's wreck
-MAX_TILES = 2600
+MAX_TILES = 2600            # the most a mission's tile map may name
+TILE = 32                   # a tile's pixels across and down
+PIC = 64                    # a build picture's
+BF_SCALE = 1                # TA's pixels a battlefield pixel, as data.h's BF() and WORLD()
+TILE_BYTES = TILE * TILE // 2
+NARRATION_RATE = 12517      # the briefings' narration's
+ST = False                  # converting for the ST (set_target())
+FULL_GAME = True            # the full game's skirmishes, expansions, music and films: the TT's, as target.h's
+
+
+def set_target(st):
+    """The sizes and limits for the TT, or with st for the ST: the
+    battlefield at half TA's scale, the sounds at the ST's rate, and the
+    maps in less memory, the demo's third mission, the largest, taking
+    about 700 KB of it."""
+    global ST, FULL_GAME, MISSION_BUDGET, MISSION_TOTAL, MAX_TILES, TILE, PIC, BF_SCALE, TILE_BYTES, NARRATION_RATE
+    ST, FULL_GAME = st, not st
+    if st:
+        MISSION_BUDGET, MISSION_TOTAL, MAX_TILES = 1100 * 1024, 1200 * 1024, 4096
+        TILE, PIC, BF_SCALE = 16, 32, 2
+        NARRATION_RATE = SOUND_RATE_ST
+    TILE_BYTES = TILE * TILE // 2
 
 # ------------------------------------------------------------------ helpers
 
@@ -100,6 +132,10 @@ class Bank:
         o = len(self.data)
         self.data += b
         return o + self.start
+
+    def blob(self):
+        """The bank as a file ends with it: its length, then its data."""
+        return be('I', len(self.data)) + bytes(self.data)
 
 
 BITS = 1 << (15 - np.arange(16))     # a 16-pixel group's pixels as a word's bits
@@ -154,7 +190,9 @@ def image_planar(idx):
     return planar_rows(idx)
 
 
-def tt_word(c):
+def rgb_word(c):
+    """A colour as 0x0RGB, 16 levels a gun (quant.to_levels()), which STDL
+    makes the machine's own."""
     return ((c[0] // 17) << 8) | ((c[1] // 17) << 4) | (c[2] // 17)
 
 
@@ -191,6 +229,35 @@ def gaf_rgba(frame, pal):
     rgb = np.array(pal, np.uint8)[a]
     alpha = (a != tr).astype(np.uint8) * 255
     return np.dstack([rgb, alpha]), x, y
+
+
+def half(img, ox, oy):
+    """An RGBA image at half its size, each 2x2 block averaged with its
+    colours weighted by their cover, and where its origin falls: the image
+    is padded first so that the origin stays on a block's corner."""
+    px, py = ox & 1, oy & 1
+    h, w = img.shape[:2]
+    H, W = (h + py + 1) // 2 * 2, (w + px + 1) // 2 * 2
+    a = np.zeros((H, W, 4), np.float32)
+    a[py:py + h, px:px + w] = img
+    al = a[..., 3:4] / 255.0
+    rgb = (a[..., :3] * al).reshape(H // 2, 2, W // 2, 2, 3).sum((1, 3))
+    cov = al.reshape(H // 2, 2, W // 2, 2, 1).sum((1, 3))
+    out = np.zeros((H // 2, W // 2, 4), np.uint8)
+    out[..., :3] = np.where(cov > 0, rgb / np.maximum(cov, 1e-6), 0).clip(0, 255).astype(np.uint8)
+    out[..., 3] = (cov[..., 0] / 4 * 255).clip(0, 255).astype(np.uint8)
+    return out, (ox + px) // 2, (oy + py) // 2
+
+
+def gaf_scaled(frame, pal):
+    """A GAF frame as an RGBA image at the battlefield's scale (halved for
+    the ST), and its origin."""
+    return half(*gaf_rgba(frame, pal)) if ST else gaf_rgba(frame, pal)
+
+
+def scaled_image(img):
+    """An RGBA image drawn from its top left at the battlefield's scale."""
+    return half(img, 0, 0)[0] if ST else img
 
 
 def rgba_sprite(img, ox, oy, mapper):
@@ -238,7 +305,7 @@ def find_missions():
             if not ta.path('maps/%s.ota' % base) or not ta.path('maps/%s.tnt' % base):
                 continue
             if not fits(base, MIN_TILES):
-                print('  mission left out, its map too large for the TT:', base)
+                print('  mission left out, its map too large for the %s:' % ('ST' if ST else 'TT'), base)
                 continue
             m = Mission()
             m.base = base
@@ -266,7 +333,7 @@ def find_missions():
         for m in c.missions:
             files[c.game] += 1
             m.file = '%s%03d' % (EXPANSIONS[c.game - 1][0], files[c.game]) if c.game else m.base
-    sk = find_skirmish(set(m.map for c in camps for m in c.missions))
+    sk = find_skirmish(set(m.map for c in camps for m in c.missions)) if FULL_GAME else []
     if sk:
         camps.append(Campaign('SKIRMISH', 2, 0, sk))
     return camps
@@ -285,7 +352,7 @@ def engine_memory(w, h, nclasses):
 
 
 def map_memory(w, h, nclasses):
-    """What a map of w x h cells takes on the TT beside its tiles: its
+    """What a map of w x h cells takes on the machine beside its tiles: its
     cells' heights, flags and metal and its tile map, in its file, and the
     engine's arrays for it (engine_memory()). Returns (bytes, path cells)."""
     eng, pcells = engine_memory(w, h, nclasses)
@@ -293,14 +360,14 @@ def map_memory(w, h, nclasses):
 
 
 def tile_room(mem):
-    """The tiles (512 bytes each) that MISSION_BUDGET leaves beside a map
+    """The tiles (TILE_BYTES each) that MISSION_BUDGET leaves beside a map
     that takes mem bytes (map_memory())."""
-    return (MISSION_BUDGET - mem) // 512
+    return (MISSION_BUDGET - mem) // TILE_BYTES
 
 
 def fits(stem, tiles):
-    """Whether a map fits the TT: room beside it for so many tiles, and path
-    cells the engine's 16-bit indices reach."""
+    """Whether a map fits the machine: room beside it for so many tiles, and
+    path cells the engine's 16-bit indices reach."""
     mem, pcells = map_memory(*ta.tnt_size(ta.path('maps/%s.tnt' % stem)), 6)
     return tile_room(mem) >= tiles and pcells <= 65535
 
@@ -360,8 +427,7 @@ def gather_palette(maps):
         samples.append(pal[px[::5]])
     # units and the interface weigh in too
     for n in ['armpw', 'armcom', 'armstump', 'armlab', 'corak', 'corthud', 'corlab', 'armsolar']:
-        polys = render3do.collect(ta.read_3do(ta.path('objects3d/%s.3do' % n)))
-        img, _, _ = render3do.render(polys, 0.5, team=0 if n.startswith('arm') else 1)
+        img, _, _ = render3do.render(render3do.model(n), 0.5, team=0 if n.startswith('arm') else 1)
         rgb = img[..., :3][img[..., 3] > 128]
         samples += [rgb] * 6
     side = gaf('armint')['panelside'][0]
@@ -721,33 +787,42 @@ def feature_record(n, d, sprite_ofs):
                             sprite_ofs)
 
 
+def unit_side(u):
+    """0 for Arm, 1 for Core."""
+    return 0 if u.get('side', '').upper() == 'ARM' else 1
+
+
+def object_art(name, team):
+    """A feature or wreck drawn as TA shows it, from objects3d/<name>.3do, at
+    the battlefield's scale: (RGBA, origin x, origin y), or None without the
+    object."""
+    polys = render3do.model(name)
+    return render3do.render(polys, 0.3, team=team, scale=1 / BF_SCALE) if polys else None
+
+
 class UnitArt:
     """A unit's art drawn once, as RGBA, for every world to map onto its colours."""
     pass
 
 
 def render_unit(name, u, team, dirs, feat_defs):
-    ob = ta.read_3do(ta.path('objects3d/%s.3do' % name))
-    polys = render3do.collect(ob)
+    polys = render3do.model(name)
     art = UnitArt()
     art.frames = []
     for d in range(dirs):
-        art.frames.append(render3do.render(polys, 2 * math.pi * d / dirs, team=team))
-    # the unit's size on screen facing down it, for picking and selection brackets
+        art.frames.append(render3do.render(polys, 2 * math.pi * d / dirs, team=team, scale=1 / BF_SCALE))
+    # the unit's size on the battlefield facing down it, for picking and
+    # selection brackets: in TA's pixels, on the ST twice the sprite's
     img, ox, oy = art.frames[0]
     ys, xs = np.nonzero(img[..., 3] > 128)
-    art.radius = int(max(abs(xs - ox).max(), 4)) if len(xs) else 8
-    art.top = int(max(oy - ys.min(), 4)) if len(ys) else 8
+    art.radius = BF_SCALE * int(max(abs(xs - ox).max(), 4 // BF_SCALE)) if len(xs) else 8
+    art.top = BF_SCALE * int(max(oy - ys.min(), 4 // BF_SCALE)) if len(ys) else 8
     # its wreck
-    art.wreck = None
-    c = u.get('corpse', '').lower()
-    d = feat_defs.get(c)
-    if d and d.get('object') and ta.path('objects3d/%s.3do' % d['object'].lower()):
-        p = render3do.collect(ta.read_3do(ta.path('objects3d/%s.3do' % d['object'].lower())))
-        art.wreck = render3do.render(p, 0.3, team=team)
+    d = feat_defs.get(u.get('corpse', '').lower())
+    art.wreck = object_art(d['object'].lower(), team) if d and d.get('object') else None
     # its build picture
     p = ta.path('unitpics/%s.pcx' % u['unitname'].lower())
-    art.pic = np.array(Image.open(p).convert('RGB').resize((64, 64), Image.LANCZOS), np.float32) if p else None
+    art.pic = np.array(Image.open(p).convert('RGB').resize((PIC, PIC), Image.LANCZOS), np.float32) if p else None
     return art
 
 
@@ -775,7 +850,7 @@ def write_units(out, names, units, weapons, sounds, feat_defs, arts):
     for i, n in enumerate(names):
         u = units[n]
         art = arts[n]
-        side = 0 if u.get('side', '').upper() == 'ARM' else 1
+        side = unit_side(u)
         mobile = int(ta.num(u, 'bmcode')) == 1
         builder = int(ta.num(u, 'builder'))
         opts = build_options(n, units)
@@ -875,7 +950,10 @@ BUTTONS = ['move', 'attack', 'stop', 'patrol', 'defend', 'blast', 'reclaim', 're
 
 def write_panel(out, num, side, game_pal, mapper):
     """PANELnA.DAT or PANELnC.DAT: the panels round the battlefield, as TA lays
-    them out at 640x480, and that side's order buttons."""
+    them out at 640x480, and that side's order buttons. The ST's are half the
+    size, 320x240, and its screen has 200 rows: the battlefield is 40
+    shorter, so the bottom bar moves up from row 224 to 184 (the engine's
+    VIEW_Y + VIEW_H)."""
     pal = ta.palette()
     panel = np.zeros((480, 640, 3), np.uint8)
     pre = 'arm' if side == 0 else 'cor'
@@ -884,6 +962,9 @@ def write_panel(out, num, side, game_pal, mapper):
     for fr, x, y in ((gui['panelside'][0], 0, 0), (gui['paneltop'][0], 128, 0),
                      (gui['panelbot'][0], 128, 447), ((common.get(pre + 'pan') or common['armpan'])[0], 0, 128)):
         blit_rgba(panel, gaf_rgba(fr, pal)[0], x, y)
+    if ST:
+        small = np.array(Image.fromarray(panel).resize((320, 240), Image.BOX))
+        panel = np.concatenate([small[:184], small[224:240]])
     pidx = quant.Mapper(game_pal, spread=20).dither(panel.astype(np.float32))
     Image.fromarray(np.array(game_pal, np.uint8)[pidx]).save(
         os.path.join(PREVIEWS, 'panel%d%s.png' % (num, 'ac'[side])))
@@ -894,11 +975,11 @@ def write_panel(out, num, side, game_pal, mapper):
         frs = common.get(pre + b) or common.get('arm' + b, [])
         offs = []
         for fr in frs[:6]:
-            img, ox, oy = gaf_rgba(fr, pal)
+            img = scaled_image(gaf_rgba(fr, pal)[0])
             offs.append(bank.add(rgba_sprite(img, 0, 0, mapper)))
         brecs.append(be('H', len(offs)) + b''.join(be('I', o) for o in (offs + [0] * 6)[:6]))
     body = pad4(image_planar(pidx) + be('H', len(BUTTONS)) + b''.join(brecs))
-    body += be('I', len(bank.data)) + bytes(bank.data)
+    body += bank.blob()
     open(os.path.join(out, 'PANEL%d%s.DAT' % (num, 'AC'[side])), 'wb').write(body)
 
 
@@ -915,9 +996,9 @@ def write_world(out, num, game_pal, mapper):
         seq = fx.get(a, [])
         offs = []
         if len(seq) > 12:
-            seq = seq[::2]          # long animations at half their frames: the TT shows fewer anyway
+            seq = seq[::2]          # long animations at half their frames: the machines show fewer anyway
         for fr in seq[:16]:
-            img, ox, oy = gaf_rgba(fr, pal)
+            img, ox, oy = gaf_scaled(fr, pal)
             offs.append(bank.add(rgba_sprite(img, ox, oy, mapper)))
         tab = b''.join(be('I', o) for o in offs)
         arecs.append(be('HHI', len(offs), 0, bank.add(tab) if offs else 0))
@@ -930,65 +1011,45 @@ def write_world(out, num, game_pal, mapper):
     crecs = []
     for c in cnames:
         fr = (cur.get(c) or cur['cursornormal'])[0]
-        img, ox, oy = gaf_rgba(fr, pal)
+        img, ox, oy = gaf_scaled(fr, pal)
         crecs.append(be('I', bank.add(rgba_sprite(img, ox, oy, mapper))))
 
     # -- victory, defeat and paused titles
     ig = gaf('igtitles')
     trecs = []
     for t in ('igvictory', 'igdefeat', 'igpaused'):
-        img, ox, oy = gaf_rgba(ig[t][0], pal)
+        img = scaled_image(gaf_rgba(ig[t][0], pal)[0])
         trecs.append(be('I', bank.add(rgba_sprite(img, 0, 0, mapper))))
 
     # -- beams' colours: the game palette's 256 mapped onto this world's 16
     beams = mapper.nearest(np.array([pal], np.float32))[0]
     beams[255] = quant.WHITE        # the paralyzer's, whatever the colour there
-    head = (b'OAW3' + b''.join(be('H', tt_word(c)) for c in game_pal) +
+    head = (b'OAW3' + b''.join(be('H', rgb_word(c)) for c in game_pal) +
             be('HHH', len(arecs), len(crecs), len(trecs)) + bytes(beams.astype(np.uint8)))
     body = head + b''.join(arecs) + b''.join(crecs) + b''.join(trecs)
     body = pad4(body)
-    data = body + be('I', len(bank.data)) + bytes(bank.data)
+    data = body + bank.blob()
     open(os.path.join(out, 'WORLD%d.DAT' % num), 'wb').write(data)
     print('WORLD%d.DAT' % num, len(data), 'bytes')
 
 
-def write_common(out):
-    """COMMON.DAT: the font and the fog's edges, the same in every world."""
-    pal = ta.palette()
-    bank = Bank()
-    # -- the font: hattfont12, as 1-bit glyphs up to 16 wide
-    font = gaf('hattfont12')
-    seq = list(font.values())[0]
-    base = seq[0x49][1]
-    # The glyphs are shaded greys: the bright ones are the letter, and the
-    # dark ones its outline, shadow and counters (the hole in a 0)
-    bright = np.array(pal, np.uint8).max(axis=1) >= 147
-    glyphs = bytearray()
-    gofs = []
-    for c in range(256):
-        w, h, x, y, pix, tr = seq[c] if c < len(seq) else seq[0]
-        px = np.array(pix, np.uint8).reshape(h, w)
-        body = (px != tr) & bright[px]
-        line = (px != tr) & ~bright[px]
-        w2 = min(w, 16)
-        # each row: the letter's word, then its outline's
-        rows = np.stack([body[:, :w2] @ BITS[:w2], line[:, :w2] @ BITS[:w2]], axis=1)
-        gofs.append(len(glyphs))
-        glyphs += be('bbbb', w, h, x, y - base) + rows.astype('>u2').tobytes()
-    font_ofs = bank.add(be('HH', base + 2, 0) + b''.join(be('H', o) for o in gofs) + bytes(glyphs))
-
-    # -- the fog over what is unexplored: fog.gaf's edge tiles. A tile is
-    # 32x32 and lies across the corner of four 32-pixel sight cells, a
-    # quarter on each; frame n of a set blacks out the quarters in the bits
-    # of n + 1 (1 top left, 2 top right, 4 bottom left, 8 bottom right) with
-    # an uneven edge. Black is solid; gray, a little larger, a fringe of
-    # every other pixel. For each of the four sets, each of the 16
-    # patterns, each quarter and each of its rows: the pixels left drawn.
+def fog_edges():
+    """The fog over what is unexplored: fog.gaf's edge tiles, TILE pixels
+    across (TA's 32, the ST's 16). A tile lies across the corner of four
+    sight cells, a quarter on each; frame n of a set blacks out the quarters
+    in the bits of n + 1 (1 top left, 2 top right, 4 bottom left, 8 bottom
+    right) with an uneven edge. Black is solid; gray, a little larger, a
+    fringe of every other pixel. For each of the four sets, each of the 16
+    patterns, each quarter and each of its rows: the pixels left drawn, a
+    word each, or on the ST a byte."""
     fog = gaf('fog')
-    yy, xx = np.mgrid[0:32, 0:32]
+    n, q = TILE, TILE // 2
+    yy, xx = np.mgrid[0:n, 0:n]
     every_other = ((xx + yy) & 1) == 0
 
     def fog_mask(fr):
+        """A frame's pixels as a 32x32 mask, halved on the ST: a pixel where
+        at least two of its four are."""
         w, h, x, y, pix, tr = fr
         a = np.array(pix, np.uint8).reshape(h, w) != tr
         m = np.zeros((32, 32), bool)
@@ -996,24 +1057,56 @@ def write_common(out):
         X, Y = xs - x, ys - y
         ok = (X >= 0) & (X < 32) & (Y >= 0) & (Y < 32)
         m[Y[ok], X[ok]] = True
-        return m
+        return m.reshape(n, 32 // n, n, 32 // n).sum((1, 3)) >= 2 if n < 32 else m
 
-    fog_words = bytearray()
+    edges = bytearray()
     for v in range(1, 5):
         for pat in range(16):
             if pat == 0:
-                dark = np.zeros((32, 32), bool)
+                dark = np.zeros((n, n), bool)
             elif pat == 15:
-                dark = np.ones((32, 32), bool)
+                dark = np.ones((n, n), bool)
             else:
                 black = fog_mask(fog['black%d' % v][pat - 1])
                 dark = black | (fog_mask(fog['gray%d' % v][pat - 1]) & every_other)
             for qy in range(2):
                 for qx in range(2):
-                    q = ~dark[qy * 16:qy * 16 + 16, qx * 16:qx * 16 + 16]
-                    fog_words += (q @ BITS).astype('>u2').tobytes()
-    fog_ofs = bank.add(bytes(fog_words))
-    data = b'OAC3' + be('II', font_ofs, fog_ofs) + be('I', len(bank.data)) + bytes(bank.data)
+                    left = ~dark[qy * q:qy * q + q, qx * q:qx * q + q]
+                    edges += (left @ BITS[16 - q:]).astype('>u2' if q == 16 else np.uint8).tobytes()
+    return bytes(edges)
+
+
+def write_common(out):
+    """COMMON.DAT: the font and the fog's edges, the same in every world; on
+    the ST, whose font is its own, the fog's alone."""
+    bank = Bank()
+    if ST:
+        data = b'NHC1' + be('I', bank.add(fog_edges())) + bank.blob()
+    else:
+        pal = ta.palette()
+        # -- the font: hattfont12, as 1-bit glyphs up to 16 wide
+        font = gaf('hattfont12')
+        seq = list(font.values())[0]
+        base = seq[0x49][1]
+        # The glyphs are shaded greys: the bright ones are the letter, and the
+        # dark ones its outline, shadow and counters (the hole in a 0)
+        bright = np.array(pal, np.uint8).max(axis=1) >= 147
+        glyphs = bytearray()
+        gofs = []
+        for c in range(256):
+            w, h, x, y, pix, tr = seq[c] if c < len(seq) else seq[0]
+            px = np.array(pix, np.uint8).reshape(h, w)
+            body = (px != tr) & bright[px]
+            line = (px != tr) & ~bright[px]
+            w2 = min(w, 16)
+            # each row: the letter's word, then its outline's
+            rows = np.stack([body[:, :w2] @ BITS[:w2], line[:, :w2] @ BITS[:w2]], axis=1)
+            gofs.append(len(glyphs))
+            glyphs += be('bbbb', w, h, x, y - base) + rows.astype('>u2').tobytes()
+        font_ofs = bank.add(be('HH', base + 2, 0) + b''.join(be('H', o) for o in gofs) + bytes(glyphs))
+
+        fog_ofs = bank.add(fog_edges())
+        data = b'OAC3' + be('II', font_ofs, fog_ofs) + bank.blob()
     open(os.path.join(out, 'COMMON.DAT'), 'wb').write(data)
     print('COMMON.DAT', len(data), 'bytes')
 
@@ -1180,14 +1273,16 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
                 if name not in ftypes:
                     ftypes.append(name)
                 placed.append((ftypes.index(name), px, pz))
-    # the picture a band at a time: tiles, bakes, dither, then its tiles
+    # the picture a band at a time: TA's tiles and bakes at their own size,
+    # halved for the ST, dithered, then cut into tiles of TILE pixels
     tiles_src = [npal[np.frombuffer(b, np.uint8).reshape(32, 32)] for b in t.tiles]
     tiles = {}
     tilemap = []
     tile_bytes = []
     thumbs = []
     uses = []
-    preview = np.zeros((th * 32 // 4, tw * 32 // 4), np.uint8)
+    T, S = TILE, BF_SCALE
+    preview = np.zeros((th * 8, tw * 8), np.uint8)       # a quarter of TA's size
     for b0 in range(0, th * 32, BAND):
         rows = min(BAND, th * 32 - b0)
         img = np.zeros((rows, tw * 32, 3), np.float32)
@@ -1197,17 +1292,20 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
         for s, x, y, shade in bakes:
             if y < b0 + rows and y + s.shape[0] > b0:
                 blit_rgba(img, s, x, y - b0, shade)
-        q = mapper.dither(img, 0, b0)
-        preview[b0 // 4:(b0 + rows) // 4] = q[::4, ::4]
+        if S > 1:
+            img = img.reshape(rows // 2, 2, tw * T, 2, 3).mean((1, 3))
+        h0 = b0 // S
+        q = mapper.dither(img, 0, h0)
+        preview[h0 * S // 4:(h0 + rows // S) * S // 4] = q[::4 // S, ::4 // S]
         for ty in range(b0 // 32, (b0 + rows) // 32):
             for tx in range(tw):
-                tq = q[ty * 32 - b0:ty * 32 - b0 + 32, tx * 32:tx * 32 + 32]
+                tq = q[ty * T - h0:ty * T - h0 + T, tx * T:tx * T + T]
                 key = tq.tobytes()
                 if key not in tiles:
                     tiles[key] = len(tile_bytes)
                     tile_bytes.append(planar_rows(tq))
-                    sub = img[ty * 32 - b0:ty * 32 - b0 + 32, tx * 32:tx * 32 + 32]
-                    thumbs.append(sub.reshape(8, 4, 8, 4, 3).mean((1, 3)).ravel())
+                    sub = img[ty * T - h0:ty * T - h0 + T, tx * T:tx * T + T]
+                    thumbs.append(sub.reshape(8, T // 8, 8, T // 8, 3).mean((1, 3)).ravel())
                     uses.append(0)
                 uses[tiles[key]] += 1
                 tilemap.append(tiles[key])
@@ -1224,14 +1322,14 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
         flags |= (bad.astype(np.uint8) << i)
     flags |= (depth > 0).astype(np.uint8) << 6          # water
     flags |= blocked_feat.astype(np.uint8) << 7
-    # the minimap: TA's own, fitted into 128x128
+    # the minimap: TA's own, fitted into 128x128, the ST's 64x64
     mw0, mh0, mpx = t.minimap
     mimg = npal[np.frombuffer(mpx, np.uint8).reshape(mh0, mw0)]
     # TA's minimaps are padded past the map's shape: keep the part it covers
     fit = min(mw0 / float(W), mh0 / float(H))
     keep_w, keep_h = max(1, min(mw0, int(round(W * fit)))), max(1, min(mh0, int(round(H * fit))))
     mimg = mimg[:keep_h, :keep_w]
-    sc = 128.0 / max(W * 16, H * 16)
+    sc = (128.0 / BF_SCALE) / max(W * 16, H * 16)
     mw, mh = max(16, int(W * 16 * sc) // 16 * 16), max(1, int(H * 16 * sc))
     mm = Image.fromarray(mimg).resize((mw, mh), Image.BOX)
     mmi = mapper.dither(np.array(mm, np.float32))
@@ -1310,16 +1408,14 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
         d = feat_defs[n]
         spr = b''
         if d.get('object'):
-            p = ta.path('objects3d/%s.3do' % d['object'].lower())
-            if p:
-                polys = render3do.collect(ta.read_3do(p))
-                img, ox, oy = render3do.render(polys, 0.3, team=1 if n.startswith('cor') else 0)
-                spr = rgba_sprite(img, ox, oy, mapper)
+            art = object_art(d['object'].lower(), 1 if n.startswith('cor') else 0)
+            if art:
+                spr = rgba_sprite(*art, mapper)
         elif d.get('filename') and d.get('seqname'):
             g = gaf(d['filename'].lower())
             seq = g.get(d['seqname'].lower())
             if seq:
-                img, ox, oy = gaf_rgba(seq[0], pal)
+                img, ox, oy = gaf_scaled(seq[0], pal)
                 spr = rgba_sprite(img, ox, oy, mapper)
         frecs.append(feature_record(n, d, bank.add(spr) if spr else FEAT_NONE))
     # base metal everywhere else
@@ -1349,13 +1445,13 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
         body += image_planar(mmi)
         body = pad4(body)
         body += b''.join(tile_bytes)
-        return body + be('I', len(bank.data)) + bytes(bank.data)
+        return body + bank.blob()
     # the tiles: what MISSION_BUDGET leaves beside the map and what the engine
     # keeps for it, and what MISSION_TOTAL leaves beside the whole file and
     # those arrays (the expansions' features can take a megabyte)
     mem = map_memory(W, H, len(classes))[0]
     rest = len(assemble(tilemap, [])) + engine_memory(W, H, len(classes))[0]
-    limit = min(MAX_TILES, tile_room(mem), (MISSION_TOTAL - rest) // 512)
+    limit = min(MAX_TILES, tile_room(mem), (MISSION_TOTAL - rest) // TILE_BYTES)
     if limit < MIN_TILES:
         print('  mission left out, too little room for its tiles:', m.base, limit)
         return False
@@ -1371,19 +1467,43 @@ def write_mission(out, m, t, mapper, game_pal, unit_names, classes, feat_defs):
 # ------------------------------------------------------------------ pictures and sound
 
 def write_picture(src, dst):
-    """A 640x480 picture with its own 16-colour palette, error-diffused."""
+    """A full-screen picture with its own 16-colour palette, error-diffused:
+    TA's 640x480, or for the ST made 320x200, a fifth flatter than half its
+    size, which an ST's taller pixels make up for on its monitor."""
     im = Image.open(src).convert('RGB').resize((640, 480))
+    if ST:
+        im = im.resize((320, 200), Image.LANCZOS)
     a = np.array(im, np.float32)
     pal = quant.build_picture(a.reshape(-1, 3)[::3])
     q = quant.diffuse(a, pal)
     Image.fromarray(np.array(pal, np.uint8)[q]).save(os.path.join(PREVIEWS, os.path.basename(dst) + '.png'))
-    open(dst, 'wb').write(b''.join(be('H', tt_word(c)) for c in pal) + image_planar(q))
+    open(dst, 'wb').write(b''.join(be('H', rgb_word(c)) for c in pal) + image_planar(q))
+
+
+# What a plain ST, which has no DMA sound, plays on its YM chip for a sound:
+# data.h's YM_* kinds, in order, and the first kind whose part a sound's
+# name contains; a selection's sound ends in "sel", and the rest are devices
+YM_NAMES = ('none', 'click', 'select', 'move', 'device', 'cantdo', 'warning', 'done', 'nano',
+            'laser', 'hit', 'gun', 'rocket', 'small', 'medium', 'large', 'nuke')
+YM_KINDS = (('xplonuk', 'nuke'), ('xplolrg', 'large'), ('xplobld', 'large'), ('xplomas', 'large'),
+            ('xplomed', 'medium'), ('xplosml', 'small'), ('lasrhit', 'hit'), ('lashit', 'hit'),
+            ('lasr', 'laser'), ('disigun', 'laser'), ('cannon', 'gun'), ('canlite', 'gun'),
+            ('largegun', 'gun'), ('armsml', 'gun'), ('rock', 'rocket'), ('cantdo', 'cantdo'),
+            ('metalno', 'cantdo'), ('warning', 'warning'), ('unitdone', 'done'), ('victory', 'done'),
+            ('nanlath', 'nano'), ('beep', 'click'), ('button', 'click'), ('build', 'click'),
+            ('mov', 'move'))
+
+
+def ym_kind(name):
+    kind = next((k for part, k in YM_KINDS if part in name), 'select' if name.endswith('sel') else 'device')
+    return YM_NAMES.index(kind)
 
 
 def write_sounds(out):
     """Short sounds at 12517 Hz, longer ones at 6258 Hz; none past MAX_SOUND
     seconds. They live in ST-RAM: past SOUND_BUDGET, as with the expansions'
-    too, the long ones are cut shorter, and then more of them slower."""
+    too, the long ones are cut shorter, and then more of them slower. The
+    ST's are all at 6258 Hz, the rate its mixer plays at."""
     paths = [ta.path('sounds/%s.wav' % n) for n in SOUNDS.names]
     lens = []
     for p in paths:
@@ -1391,9 +1511,11 @@ def write_sounds(out):
         lens.append(w.getnframes() / float(w.getframerate()))
 
     def rate(secs):
-        return 12517 if secs <= short else 6258
-    # the head (below): OAS2, a count and 12 bytes a sound; each sound's
-    # samples, a byte each, padded to an even length
+        return 12517 if secs <= short and not ST else 6258
+    # the head (below): OAS2, a count and 12 bytes a sound (its samples'
+    # offset and length, 1 for 12517 Hz, and the YM_ kind a plain ST plays
+    # in its place); each sound's samples, a byte each, padded to an even
+    # length
     for short, longest in SOUND_STEPS:
         if 6 + 12 * len(lens) + sum(min(secs, longest) * rate(secs) + 1 for secs in lens) <= SOUND_BUDGET:
             break
@@ -1403,7 +1525,7 @@ def write_sounds(out):
         print('  sounds over %d bytes: 12517 Hz up to %.1f s, none past %.1f s' % (SOUND_BUDGET, short, longest))
     data = bytearray()
     offs = []
-    for p, secs in zip(paths, lens):
+    for n, p, secs in zip(SOUNDS.names, paths, lens):
         code = 1 if rate(secs) == 12517 else 0
         smp = np.frombuffer(read_wav(p, rate(secs)), np.int8).astype(np.float32)
         cap = int(longest * rate(secs))
@@ -1414,9 +1536,9 @@ def write_sounds(out):
         b = np.clip(np.round(smp), -128, 127).astype(np.int8).tobytes()
         if len(b) & 1:
             b += b'\0'
-        offs.append((len(data), len(b), code))
+        offs.append((len(data), len(b), code, ym_kind(n)))
         data += b
-    head = b'OAS2' + be('H', len(offs)) + b''.join(be('IIHH', o, l, c, 0) for o, l, c in offs)
+    head = b'OAS2' + be('H', len(offs)) + b''.join(be('IIHH', o, l, c, k) for o, l, c, k in offs)
     open(os.path.join(out, 'SOUNDS.DAT'), 'wb').write(head + bytes(data))
     print('SOUNDS.DAT', len(head) + len(data), 'bytes,', len(offs), 'sounds')
 
@@ -1549,6 +1671,7 @@ def write_game(out, camps, worlds, tracks):
 
 
 MAX_SOUND = 1.6
+SOUND_RATE_ST = 6258            # the ST's mixer's rate, its effects' and its narration's
 SOUND_BUDGET = 1100 * 1024      # SOUNDS.DAT's bytes, to leave ST-RAM free as the full game does
 # (the longest at 12517 Hz, the longest at all), in turn until the sounds fit
 SOUND_STEPS = [(0.5, MAX_SOUND), (0.5, 1.4), (0.5, 1.2), (0.5, 1.0), (0.4, 1.0), (0.3, 1.0), (0.2, 1.0),
@@ -1560,15 +1683,20 @@ PREVIEWS = None     # where pictures of the converted art go
 
 def main():
     global PREVIEWS
-    ta.ROOT = sys.argv[1]
-    # the expansions beside the data, those OA_EXPANSIONS names (both unless it says)
+    args = sys.argv[1:]
+    set_target(bool(args) and args[0] == '--st')
+    if ST:
+        args = args[1:]
+    ta.ROOT = args[0]
+    # the expansions beside the data, those OA_EXPANSIONS names (both unless
+    # it says); none for the ST
     here = os.path.dirname(os.path.abspath(ta.ROOT))
-    want = os.environ.get('OA_EXPANSIONS', 'cc,bt').lower().split(',')
+    want = os.environ.get('OA_EXPANSIONS', 'cc,bt').lower().split(',') if FULL_GAME else []
     ta.OVER = [os.path.join(here, e) for e, _ in EXPANSIONS if e in want and os.path.isdir(os.path.join(here, e))]
     print('expansions', [os.path.basename(e) for e in ta.OVER])
-    out = sys.argv[2]
+    out = args[1]
     os.makedirs(out, exist_ok=True)
-    PREVIEWS = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(os.path.abspath(out)), 'previews')
+    PREVIEWS = args[2] if len(args) > 2 else os.path.join(os.path.dirname(os.path.abspath(out)), 'previews')
     os.makedirs(PREVIEWS, exist_ok=True)
     camps = find_missions()
     missions = [m for c in camps for m in c.missions]
@@ -1597,9 +1725,8 @@ def main():
     arts = {}
     for n in names:
         u = units[n]
-        side = 0 if u.get('side', '').upper() == 'ARM' else 1
         dirs = DIRS if int(ta.num(u, 'bmcode')) == 1 else 1
-        arts[n] = render_unit(u.get('objectname', n).lower(), u, side, dirs, feat_defs)
+        arts[n] = render_unit(u.get('objectname', n).lower(), u, unit_side(u), dirs, feat_defs)
     print('units drawn:', len(arts))
     classes = write_units(out, names, units, weapons, SOUNDS, feat_defs, arts)
     for extra in ('explode2', 'explode3', 'explode4', 'explode5', 'explosion', 'smoke 1', 'nuke1'):
@@ -1648,7 +1775,7 @@ def main():
             txt = txt[:-3]
         open(os.path.join(out, m.file.upper() + '.TXT'), 'wb').write(txt)
         nar = ta.path('camps/briefs/%s.wav' % m.ota.get('narration', '').lower())
-        open(os.path.join(out, m.file.upper() + '.SND'), 'wb').write(read_wav(nar, 12517) if nar else b'')
+        open(os.path.join(out, m.file.upper() + '.SND'), 'wb').write(read_wav(nar, NARRATION_RATE) if nar else b'')
         g = ta.path('bitmaps/glamour/%s.pcx' % m.ota.get('glamour', '').lower())
         dst = os.path.join(out, m.file.upper() + '.IMG')
         if g:
@@ -1663,10 +1790,10 @@ def main():
                   os.path.join(out, 'BRIEFCOR.IMG'))
     tracks = []
     music = os.path.join(here, 'music')
-    if os.path.isdir(music) and not only:
+    if os.path.isdir(music) and not only and FULL_GAME:
         tracks = music_tracks(out, music)
     video = os.path.join(here, 'video')
-    if os.path.isdir(video) and not only:
+    if os.path.isdir(video) and not only and FULL_GAME:
         write_films(out, video)
     write_game(out, camps, worlds, tracks)
 

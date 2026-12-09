@@ -5,10 +5,16 @@
 headless in Hatari as the target TT (with the TOS image in `tmp/tos`, or
 `TOS`; see [Building](building.md#make)), fast-forwarded, with the script as
 `OATEST.TXT`. The run's folder is `tmp/runs/SCRIPT` (or `NAME`): the
-program's log is `OALOG.TXT` there, and every shot the script took is a PNG.
+program's log is `hd/OALOG.TXT` there, and every shot the script took is a
+PNG.
 
 - `MACHINE=falcon` runs it as a [Falcon](falcon.md), and with it
   `MONITOR=rgb` or `MONITOR=tv` on an RGB monitor or a TV instead of VGA.
+- `MACHINE=megaste`, `ste` or `st` runs [Total NihiliST](st.md),
+  `NIHILIST.TOS` with its data in `dist/st`, on that machine with TOS 2.06
+  (`tmp/tos/tos206uk.img`) and 4 MB; `MEM` sets another size in
+  megabytes. `make test TARGET=st` builds it first and runs it as a Mega
+  STE.
 - `PRG` names another program to run, to compare two builds.
 - `PROF=1` also writes Hatari's profile, which `tools/profsum.py` sums per
   function.
@@ -50,6 +56,11 @@ a skirmish (`sk01` on), `core` after the difficulty plays Core.
 | `result` | logs whether the mission is won or lost |
 | `end`, `quit` | ends the mission, or the program |
 
+The scripts' `mouse` commands are screen pixels, so those that click are
+the TT's in `tests/`, and the ST's in `tests/st/`: the battlefield's where
+the TT's were, halved and 20 rows higher, and the minimap's its own. The
+rest are the same for both.
+
 The scripts in `tests/` cover:
 
 - winning mission 1 by reaching the Gate (`m1_gate.txt`), and the mission 2
@@ -59,7 +70,9 @@ The scripts in `tests/` cover:
 - 15 minutes of CORE attacks (`long2.txt`), a fight on the way to the Gate
   (`battle.txt`), every unit sent against the CORE base and the Commander's
   walk there (`m2_attack.txt`, `m2_com.txt`)
-- the menus and briefing (`menu.txt`)
+- the menus and briefing (`menu.txt`), and on the ST mission 3 played
+  from the menus and won, back to a single player menu that says the demo
+  is won (`st/menu_win.txt`)
 - a first look at each mission (`smoke1.txt`, `m2_look.txt`, `m3_look.txt`)
   and the memory left with the largest mission loaded (`mem.txt`)
 - speed (`fps1.txt`, `fps3.txt`, `scroll.txt`)
@@ -77,5 +90,5 @@ and, for the full game with `tools/test_missions.sh`, in `tests/full/`:
   briefing (`menu.txt`, with `tools/test_hatari.sh` and `DATA=dist/full`)
 
 The web converter has its own test: `pnpm test` in `web/` converts the
-installer through Pyodide and checks every file against `dist/DATA`
-([building](building.md#or-in-a-browser)).
+installer through Pyodide for each program and checks every file against
+`dist/DATA` and `dist/st/DATA` ([building](building.md#or-in-a-browser)).

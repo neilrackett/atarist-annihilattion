@@ -11,7 +11,7 @@
 #include <ctype.h>
 #include <mint/osbind.h>
 #include "data.h"
-#include "tt.h"
+#include "sys.h"
 
 int ncampaigns, nmissions, ntracks;
 Campaign* campaigns;
@@ -57,10 +57,13 @@ long data_open(const char* name) {
     return Fopen(path(name), 0);
 }
 
+#if FULL_GAME
 long data_create(const char* name) {
     return Fcreate(path(name), 0);
 }
+#endif
 
+#if TARGET_TT
 #define BOUNCE 8192L                 /* read through ST-RAM at a time */
 #define TT_RAM 0x01000000UL          /* where TT-RAM starts */
 #define TRIAL (512 * 1024L)          /* read each way into TT-RAM before choosing */
@@ -73,7 +76,7 @@ long data_read(long fh, long n, void* dst) {
     static uint8_t* bounce;
     uint8_t* d = dst;
     long got = 0;
-    if ((uint32_t)d < TT_RAM || straight == 1 || (!bounce && !(bounce = tt_alloc_st(BOUNCE))))
+    if ((uint32_t)d < TT_RAM || straight == 1 || (!bounce && !(bounce = sys_alloc_st(BOUNCE))))
         return Fread((short)fh, n, d);
     while (got < n) {
         long want = n - got < BOUNCE ? n - got : BOUNCE, r;
@@ -106,28 +109,53 @@ int data_read_way(long ms[2]) {
     ms[1] = took[1] * 5;
     return straight;
 }
+#else
+/* An ST has only ST-RAM, which its disk's DMA reaches */
+long data_read(long fh, long n, void* dst) {
+    return Fread((short)fh, n, dst);
+}
+#endif
 
-/* Reads a whole file into memory from tt_alloc_any (or ST-RAM) */
-static uint8_t* load_file(const char* name, int32_t* len, int st) {
-    long fh, size, room;
-    uint8_t* buf;
-    fh = data_open(name);
+static int wrong_version(const char* name) {
+    sprintf(err, "can't use %s from another version", name);
+    return 0;
+}
+
+static int no_room(const char* name) {
+    sprintf(err, "needs more free RAM to load %s", name);
+    return 0;
+}
+
+/* Opens a data file and finds its size, or leaves the reason it can't */
+static long open_sized(const char* name, long* size) {
+    long fh = data_open(name);
     if (fh < 0) {
         sprintf(err, "can't find %s", path(name));
-        return 0;
+        return fh;
     }
-    size = Fseek(0, (short)fh, 2);
+    *size = Fseek(0, (short)fh, 2);
     (void)Fseek(0, (short)fh, 0);
-    room = size + 4;
-    buf = st ? tt_alloc_st(room) : tt_alloc_any(room);
+    return fh;
+}
+
+/* Reads a file's first want bytes (all of it when want < 0 or the file is
+ * shorter) into memory from sys_alloc_any(), or with st from ST-RAM */
+static uint8_t* load_part(const char* name, long want, int32_t* len, int st) {
+    long size, fh = open_sized(name, &size);
+    uint8_t* buf;
+    if (fh < 0)
+        return 0;
+    if (want >= 0 && want < size)
+        size = want;
+    buf = st ? sys_alloc_st(size + 4) : sys_alloc_any(size + 4);
     if (!buf) {
         (void)Fclose((short)fh);
-        sprintf(err, "needs more free RAM to load %s", name);
+        no_room(name);
         return 0;
     }
     if (data_read(fh, size, buf) != size) {
         (void)Fclose((short)fh);
-        tt_free(buf);
+        sys_free(buf);
         sprintf(err, "can't read %s", name);
         return 0;
     }
@@ -137,15 +165,15 @@ static uint8_t* load_file(const char* name, int32_t* len, int st) {
     return buf;
 }
 
+/* Reads a whole file into memory from sys_alloc_any() */
+static uint8_t* load_file(const char* name, int32_t* len) {
+    return load_part(name, -1, len, 0);
+}
+
 static const uint8_t* align4(const uint8_t* base, const uint8_t* p) {
     while ((p - base) & 3)
         p++;
     return p;
-}
-
-static int wrong_version(const char* name) {
-    sprintf(err, "can't use %s from another version", name);
-    return 0;
 }
 
 int load_game(void) {
@@ -153,7 +181,7 @@ int load_game(void) {
     const uint8_t* p;
     int i;
     strcpy(dir, "DATA\\");
-    f = load_file("GAME.DAT", 0, 0);
+    f = load_file("GAME.DAT", 0);
     if (!f)
         return 0;
     if (memcmp(f, "OAG3", 4))
@@ -190,7 +218,7 @@ int find_mission(const char* file) {
 }
 
 int load_units(void) {
-    uint8_t* f = load_file("UNITS.DAT", 0, 0);
+    uint8_t* f = load_file("UNITS.DAT", 0);
     const uint8_t* p;
     if (!f)
         return 0;
@@ -212,15 +240,24 @@ int load_units(void) {
 }
 
 int load_common(void) {
-    uint8_t* f = load_file("COMMON.DAT", 0, 0);
+    uint8_t* f = load_file("COMMON.DAT", 0);
     const uint8_t* bank;
     if (!f)
         return 0;
+#if TARGET_TT
     if (memcmp(f, "OAC3", 4))
         return wrong_version("COMMON.DAT");
     bank = f + 16;
     common.font = bank + rd32(f + 4);
     common.fog = (const uint16_t*)(bank + rd32(f + 8));
+#else
+    /* the ST's: the fog's edges alone, the font being its own */
+    if (memcmp(f, "NHC1", 4))
+        return wrong_version("COMMON.DAT");
+    bank = f + 12;
+    common.font = sys_font();
+    common.fog = bank + rd32(f + 4);
+#endif
     return 1;
 }
 
@@ -232,14 +269,14 @@ int load_world(int n) {
     if (world.num == n)
         return 1;
     if (world.block) {
-        tt_free(world.block);
-        tt_free(world.anim);
+        sys_free(world.block);
+        sys_free(world.anim);
         world.block = 0;
         world.anim = 0;
         world.num = 0;
     }
     sprintf(name, "WORLD%d.DAT", n);
-    f = load_file(name, 0, 0);
+    f = load_file(name, 0);
     if (!f)
         return 0;
     world.block = f;
@@ -256,7 +293,9 @@ int load_world(int n) {
         return wrong_version(name);
     memcpy(world.beam, p, 256);
     p += 256;
-    world.anim = tt_alloc_any(world.nanim * (int32_t)sizeof(Anim) + 4);
+    world.anim = sys_alloc_any(world.nanim * (int32_t)sizeof(Anim) + 4);
+    if (!world.anim)
+        return no_room(name);
     for (i = 0; i < world.nanim; i++, p += 8) {
         world.anim[i].nframes = rd16(p);
         world.anim[i].table = rd32(p + 4);
@@ -278,22 +317,17 @@ int load_panel(int n, int side, uint8_t* screen) {
     const uint8_t* p;
     int i, j, nbtn;
     if (panel.block) {
-        tt_free(panel.block);
+        sys_free(panel.block);
         panel.block = 0;
     }
     sprintf(name, "PANEL%d%c.DAT", n, side ? 'C' : 'A');
-    fh = data_open(name);
-    if (fh < 0) {
-        sprintf(err, "can't find %s", path(name));
+    if ((fh = open_sized(name, &size)) < 0)
         return 0;
-    }
-    size = Fseek(0, (short)fh, 2);
-    (void)Fseek(0, (short)fh, 0);
     rest = size - SCREEN_BYTES;
-    f = rest > 0 ? tt_alloc_any(rest + 4) : 0;
+    f = rest > 0 ? sys_alloc_any(rest + 4) : 0;
     if (!f || data_read(fh, SCREEN_BYTES, screen) != SCREEN_BYTES || data_read(fh, rest, f) != rest) {
         (void)Fclose((short)fh);
-        tt_free(f);
+        sys_free(f);
         sprintf(err, f ? "can't read %s" : "needs more free RAM to load %s", name);
         return 0;
     }
@@ -315,39 +349,63 @@ int load_panel(int n, int side, uint8_t* screen) {
 }
 
 /* SOUNDS.DAT in ST-RAM, though only the mixer reads it: TT-RAM is the units'
- * sprites', which are read far more. Its 6258 Hz sounds stay so on any
- * machine, a Falcon too: the mixer plays each sample twice. */
-int load_sounds(void) {
-    uint8_t* f = load_file("SOUNDS.DAT", 0, 1);
+ * sprites', which are read far more. The TT's 6258 Hz sounds stay so on any
+ * machine, a Falcon too: the mixer plays each sample twice. The ST's are
+ * all 6258 Hz, the rate its mixer plays at. */
+int load_sounds(int samples) {
+    /* the whole file, or its head first to know how many records follow */
+    uint8_t* f = load_part("SOUNDS.DAT", samples ? -1 : 6, 0, samples);
     const uint8_t* p;
-    int i;
+    int i, n;
     if (!f)
         return 0;
     if (memcmp(f, "OAS2", 4))
         return wrong_version("SOUNDS.DAT");
-    sounds.n = rd16(f + 4);
-    sounds.ofs = tt_alloc_any(sounds.n * 4L);
-    sounds.len = tt_alloc_any(sounds.n * 4L);
-    sounds.rate = tt_alloc_any(sounds.n + 2L);
+    n = rd16(f + 4);
+    if (!samples) {
+        /* the records alone, without the samples */
+        sys_free(f);
+        f = load_part("SOUNDS.DAT", 6 + n * 12L, 0, 1);
+        if (!f)
+            return 0;
+    }
+    sounds.ofs = sys_alloc_any(n * 4L);
+    sounds.len = sys_alloc_any(n * 4L);
+#if TARGET_TT
+    sounds.rate = sys_alloc_any(n + 2L);
+    if (!sounds.ofs || !sounds.len || !sounds.rate)
+#else
+    sounds.ym = sys_alloc_any(n + 2L);
+    if (!sounds.ofs || !sounds.len || !sounds.ym)
+#endif
+        return no_room("SOUNDS.DAT");
     p = f + 6;
-    for (i = 0; i < sounds.n; i++, p += 12) {
+    for (i = 0; i < n; i++, p += 12) {
         sounds.ofs[i] = rd32(p);
         sounds.len[i] = rd32(p + 4);
+#if TARGET_TT
         sounds.rate[i] = (uint8_t)rd16(p + 8);
+#else
+        sounds.ym[i] = (uint8_t)rd16(p + 10);
+#endif
     }
-    sounds.data = (int8_t*)p;
+    if (samples)
+        sounds.data = (int8_t*)p;
+    else
+        sys_free(f);
+    sounds.n = n;
     return 1;
 }
 
 void free_mission(void) {
     int i;
     if (mission.block) {
-        tt_free(mission.block);
+        sys_free(mission.block);
         mission.block = 0;
     }
     for (i = 0; i < 3; i++)
         if (mission.schema[i].units) {
-            tt_free(mission.schema[i].units);
+            sys_free(mission.schema[i].units);
             mission.schema[i].units = 0;
         }
 }
@@ -360,7 +418,7 @@ int load_mission(int n) {
     uint32_t nops;
     free_mission();
     sprintf(name, "%s.DAT", missions[n].file);
-    f = load_file(name, 0, 0);
+    f = load_file(name, 0);
     if (!f)
         return 0;
     mission.block = f;
@@ -391,7 +449,9 @@ int load_mission(int n) {
     p += 40;
     for (i = 0; i < mission.ncond; i++, p += 10)
         memcpy(&mission.cond[i], p, 10);
+#if FULL_GAME
     mission.skirmish = 0;
+#endif
     mission.need = (uint16_t*)p;
     p += mission.nneed * 2;
     mission.allowed = p;
@@ -412,7 +472,9 @@ int load_mission(int n) {
         /* p + 16: the metal of ground with no deposit, which the cells' metal holds */
         s->nunits = rd16(p + 18);
         p += 20;
-        s->units = tt_alloc_any(s->nunits * (int32_t)sizeof(PlacedUnit) + 2);
+        s->units = sys_alloc_any(s->nunits * (int32_t)sizeof(PlacedUnit) + 2);
+        if (!s->units)
+            return no_room(name);
         for (j = 0; j < s->nunits; j++, p += 14)
             memcpy(&s->units[j], p, 14);
     }
@@ -427,13 +489,13 @@ int load_mission(int n) {
     p += mission.mh * (mission.mw / 16) * 8;
     p = align4(f, p);
     mission.tiles = (uint8_t*)p;
-    p += (int32_t)mission.ntiles * 512;
+    p += (int32_t)mission.ntiles * TILE_BYTES;
     mission.bank = p + 4;
     return 1;
 }
 
 uint8_t* load_picture(const char* name, uint16_t* pal) {
-    uint8_t* f = load_file(name, 0, 0);
+    uint8_t* f = load_file(name, 0);
     int i;
     if (!f)
         return 0;
@@ -444,7 +506,7 @@ uint8_t* load_picture(const char* name, uint16_t* pal) {
 
 char* load_text(const char* name) {
     int32_t len;
-    char* t = (char*)load_file(name, &len, 0);
+    char* t = (char*)load_file(name, &len);
     if (t)
         t[len] = 0;
     return t;

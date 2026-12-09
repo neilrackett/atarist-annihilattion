@@ -3,15 +3,17 @@
 
 name: Release
 
-# Rolling release: build ANNIHILA.TOS, replace it on the "latest" release
-# and move the lightweight "latest" tag onto the commit it was built from.
-# The release's title and notes are left as they are (`gh release upload`
-# touches assets only), and the asset's name stays the same from one build
+# Rolling release: build both programs, ANNIHILA.TOS for the TT and
+# NIHILIST.TOS for the ST, replace them on the "latest" release and move
+# the lightweight "latest" tag onto the commit they were built from. The
+# release's title and notes are left as they are (`gh release upload`
+# touches assets only), and the assets' names stay the same from one build
 # to the next, so a download link handed to someone keeps working.
 #
-# Only the program is built and released. The game data it plays is the
+# Only the programs are built and released. The game data they play is the
 # Total Annihilation demo's, converted on the player's own computer by
-# build.sh, so it is never in the repository or on a release.
+# build.sh or the web converter, so it is never in the repository or on a
+# release.
 
 on:
   # Anything landing on main is a release: a merge, or a direct push.
@@ -54,15 +56,20 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build ANNIHILA.TOS
-        # The Makefile's default target: dist/ANNIHILA.TOS, its objects in
-        # build/. Inside the container, so no stcmd.
-        run: make
+      - name: Build ANNIHILA.TOS and NIHILIST.TOS
+        # The Makefile's default target, dist/ANNIHILA.TOS for the TT, and
+        # with TARGET=st dist/st/NIHILIST.TOS for the ST; their objects in
+        # build/tt and build/st. Inside the container, so no stcmd.
+        run: |
+          make
+          make TARGET=st
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ANNIHILA.TOS
-          path: dist/ANNIHILA.TOS
+          name: programs
+          path: |
+            dist/ANNIHILA.TOS
+            dist/st/NIHILIST.TOS
           if-no-files-found: error
 
   release:
@@ -75,18 +82,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ANNIHILA.TOS
+          name: programs
+          # the files alone, whatever folders they were built in
+          path: programs
 
-      - name: Replace ANNIHILA.TOS on the latest release
+      - name: Replace ANNIHILA.TOS and NIHILIST.TOS on the latest release
         run: |
           gh release view latest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
             || gh release create latest --repo "$GITHUB_REPOSITORY" --title "AnnihilaTTion" \
-                 --notes "Rolling build of AnnihilaTTion for the Atari TT."
-          gh release upload latest ANNIHILA.TOS --clobber --repo "$GITHUB_REPOSITORY"
+                 --notes "Rolling builds of AnnihilaTTion for the Atari TT and Total NihiliST for the Atari ST."
+          gh release upload latest $(find programs -name '*.TOS') --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Move the latest tag onto this commit
         # Only after the upload, so the tag never marks a commit whose
-        # program did not make it onto the release (a cancelled or failed
+        # programs did not make it onto the release (a cancelled or failed
         # run leaves it where it was). Through the API rather than
         # `git push`: pushing a tag is refused when the commit it points at
         # touches .github/workflows and the token has no workflow scope,

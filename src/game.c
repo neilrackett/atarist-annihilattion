@@ -9,7 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "game.h"
-#include "tt.h"
+#include "sys.h"
 #include "gfx.h"
 #include "data.h"
 #include "sim.h"
@@ -19,7 +19,7 @@
 
 TestHooks test_hooks;
 int32_t game_frames;
-uint32_t game_draw_hz, game_sim_hz;
+uint32_t game_draw_hz, game_sim_hz, game_worst_draw_hz, game_worst_sim_hz;
 int32_t game_ticks_run;
 int game_fast;
 
@@ -34,42 +34,43 @@ static int minimap_ox, minimap_oy;
 static int paused;
 static int test_mx = -1, test_my, test_mb;
 static uint16_t test_k;
-static int nselected;
 
 static int unit_shown(const Unit* u);
 
 enum { M_NONE, M_MOVE, M_ATTACK, M_PATROL, M_GUARD, M_DGUN, M_RECLAIM, M_BUILD, M_CAPTURE, M_REPAIR };
 
-#define EDGE_SPEED 512 /* pixels a second the screen's edges scroll the view */
+/* The ST draws the battlefield at half TA's scale, the TT at TA's own
+ * (BF_SHIFT). The simulation keeps TA's pixels; camx, camy, mapw, maph, the
+ * rings and the screen are battlefield pixels, two of TA's each way on the
+ * ST. BF() takes TA's to the battlefield's, WORLD() back. */
+#define BF(v) ((v) >> BF_SHIFT)
+#define WORLD(v) ((v) * (1 << BF_SHIFT))
+
+#define EDGE_SPEED BF(512) /* pixels a second the screen's edges scroll the view */
+/* A screen point over the view in TA's pixels, flat: the ground's height
+ * not counted */
+#define VIEW_TA_X(sx) WORLD((sx) - VIEW_X + camx)
+#define VIEW_TA_Y(sy) WORLD((sy) - VIEW_Y + camy)
+
+/* The side panel's minimap, at its top left: MINI pixels square */
+#define MINI TT_ST(128, 64)
 
 /* ------------------------------------------------------------ helpers */
 
-static int mx(void) {
+int input_x(void) {
     return test_mx >= 0 ? test_mx : mouse_x;
 }
 
-static int my(void) {
+int input_y(void) {
     return test_mx >= 0 ? test_my : mouse_y;
 }
 
-static int mb(void) {
+int input_buttons(void) {
     return test_mx >= 0 ? test_mb : mouse_buttons;
 }
 
-int input_x(void) {
-    return mx();
-}
-
-int input_y(void) {
-    return my();
-}
-
-int input_buttons(void) {
-    return mb();
-}
-
 uint16_t input_key(void) {
-    uint16_t k = test_k ? test_k : tt_key();
+    uint16_t k = test_k ? test_k : sys_key();
     test_k = 0;
     return k;
 }
@@ -96,9 +97,10 @@ static void clamp_camera(void) {
     camx &= ~15; /* across by whole groups: the copy to the screen moves groups */
 }
 
+/* Centres the view on a point of TA's */
 static void centre_on(int x, int z) {
-    camx = x - VIEW_W / 2;
-    camy = z - VIEW_H / 2;
+    camx = BF(x) - VIEW_W / 2;
+    camy = BF(z) - VIEW_H / 2;
     clamp_camera();
 }
 
@@ -106,9 +108,9 @@ void game_list_features(void) {
     int i, n = 0;
     for (i = 0; i < nfeats && n < 8; i++) {
         const Feature* f = &feats[i];
-        int sx = VIEW_X + f->x - camx, sy = VIEW_Y + ground_screen_y(f->x, f->z) - camy - 8;
-        if (!f->alive || sx < VIEW_X + 16 || sx > VIEW_X + VIEW_W - 16 || sy < VIEW_Y + 16 ||
-            sy > VIEW_Y + VIEW_H - 16)
+        int sx = VIEW_X + BF(f->x) - camx, sy = VIEW_Y + BF(ground_screen_y(f->x, f->z)) - camy - BF(8);
+        if (!f->alive || sx < VIEW_X + BF(16) || sx > VIEW_X + VIEW_W - BF(16) ||
+            sy < VIEW_Y + BF(16) || sy > VIEW_Y + VIEW_H - BF(16))
             continue;
         test_log(
             "feature %d %s on screen at %d,%d metal %ld energy %ld",
@@ -142,8 +144,8 @@ static int follow_x, follow_y; /* where the pointer rests between pushes */
 
 void game_follow(int on) {
     following = on;
-    follow_x = mx();
-    follow_y = my();
+    follow_x = input_x();
+    follow_y = input_y();
 }
 
 /* A test script's follow: when the Commander strays from the middle of the
@@ -153,26 +155,26 @@ static void follow_pointer(void) {
     static uint32_t then;
     static int push_x, push_y;
     uint32_t dt = HZ200 - then;
-    int c = find_commander(), x = mx(), y = my(), tx, ty, dx, dy, d;
+    int c = find_commander(), x = input_x(), y = input_y(), tx, ty, dx, dy, d;
     then += dt;
     if (c < 0)
         return;
-    dx = (units[c].x >> FIX) - (camx + VIEW_W / 2);
-    dy = unit_screen_y(&units[c]) - (camy + VIEW_H / 2);
-    push_x = dx > 96 ? 1 : dx < -96 ? -1 : push_x * dx < -32 ? 0 : push_x;
-    push_y = dy > 96 ? 1 : dy < -96 ? -1 : push_y * dy < -32 ? 0 : push_y;
+    dx = BF(units[c].x >> FIX) - (camx + VIEW_W / 2);
+    dy = BF(unit_screen_y(&units[c])) - (camy + VIEW_H / 2);
+    push_x = dx > BF(96) ? 1 : dx < -BF(96) ? -1 : push_x * dx < -BF(32) ? 0 : push_x;
+    push_y = dy > BF(96) ? 1 : dy < -BF(96) ? -1 : push_y * dy < -BF(32) ? 0 : push_y;
     tx = push_x > 0 ? SCREEN_W - 1 : push_x < 0 ? 0 : follow_x;
     ty = push_y > 0 ? SCREEN_H - 1 : push_y < 0 ? 0 : follow_y;
-    /* 600 pixels a second */
-    d = 3 * (int)(dt > 20 ? 20 : dt);
+    /* 600 pixels a second, 300 on the ST */
+    d = BF(3 * (int)(dt > 20 ? 20 : dt));
     x += tx > x + d ? d : tx < x - d ? -d : tx - x;
     y += ty > y + d ? d : ty < y - d ? -d : ty - y;
-    test_mouse(x, y, mb());
+    test_mouse(x, y, input_buttons());
 }
 
-/* The battlefield point under a screen point, z found through the ground's height */
+/* The point of TA's under a screen point, z found through the ground's height */
 static void screen_to_world(int sx, int sy, int* wx, int* wz) {
-    int x = sx - VIEW_X + camx, y = sy - VIEW_Y + camy, z = y, i;
+    int x = VIEW_TA_X(sx), y = VIEW_TA_Y(sy), z = y, i;
     for (i = 0; i < 2; i++)
         z = y + ground_height(x, z) / 2;
     *wx = x;
@@ -183,15 +185,19 @@ static int in_view(int x, int y) {
     return x >= VIEW_X && x < VIEW_X + VIEW_W && y >= VIEW_Y && y < VIEW_Y + VIEW_H;
 }
 
-/* How far along an unbuilt unit is, out of scale */
+/* How far along an unbuilt unit is, out of scale (at most 256): in 32 bits
+ * while the product fits, as it does for every type of the demo's */
 static int built_of(const Unit* u, int scale) {
-    return (int)((int64_t)u->progress * scale / ((int64_t)unittypes[u->type].buildtime * TICKS));
+    uint32_t need = unittypes[u->type].buildtime * TICKS;
+    if (u->progress < (1UL << 24))
+        return (int)(u->progress * (uint32_t)scale / need);
+    return (int)((int64_t)u->progress * scale / need);
 }
 
-/* The battlefield point a point on the minimap stands for */
+/* The point of TA's a point on the minimap stands for */
 static void minimap_to_world(int x, int y, int* wx, int* wz) {
-    *wx = (x - minimap_ox) * mapw / mission.mw;
-    *wz = (y - minimap_oy) * maph / mission.mh;
+    *wx = WORLD((x - minimap_ox) * mapw / mission.mw);
+    *wz = WORLD((y - minimap_oy) * maph / mission.mh);
 }
 
 /* What the selection holds: how many units of each sort, and the first of them */
@@ -269,7 +275,6 @@ static void deselect_all(void) {
 
 static void selection_changed(void) {
     sel_version++;
-    nselected = selected(SEL_ALL, 0);
     build_page = 0;
     page = selected(SEL_BUILDER, 0) ? 0 : 1;
     if (mode == M_BUILD)
@@ -319,7 +324,6 @@ static void order_selected_unit(int kind, int target, int queue) {
     for (i = 0; i < unit_hi; i++) {
         Unit* u = &units[i];
         const UnitType* t;
-        Order o;
         if (!u->alive || !(u->flags & UF_SELECTED) || i == target)
             continue;
         t = &unittypes[u->type];
@@ -333,10 +337,7 @@ static void order_selected_unit(int kind, int target, int queue) {
             continue;
         if (kind == O_GUARD && t->kind != UK_MOBILE)
             continue;
-        memset(&o, 0, sizeof o);
-        o.kind = (uint8_t)kind;
-        o.target = (int16_t)target;
-        order_add(u, &o, queue);
+        order_on(u, kind, target, queue);
         if (kind == O_ATTACK)
             u->target = (int16_t)target;
         any = 1;
@@ -380,9 +381,10 @@ static void order_build(int wx, int wz, int queue) {
 }
 
 static void click_battlefield(int sx, int sy, int queue) {
-    int wx, wz, wsy = sy - VIEW_Y + camy, wxs = sx - VIEW_X + camx;
-    int own = unit_at(wxs, wsy, 1 << PLAYER, unit_shown);
-    int enemy = unit_at(wxs, wsy, 1 << ENEMY, unit_shown);
+    int wx, wz, own, enemy, at[2], d[2], wxs = VIEW_TA_X(sx), wsy = VIEW_TA_Y(sy);
+    units_at(wxs, wsy, 3, unit_shown, at, d);
+    own = at[PLAYER];
+    enemy = at[ENEMY];
     screen_to_world(sx, sy, &wx, &wz);
     switch (mode) {
     case M_BUILD:
@@ -446,7 +448,7 @@ static void click_battlefield(int sx, int sy, int queue) {
         snd_play(unittypes[units[own].type].snd_select, 1);
         return;
     }
-    if (!nselected)
+    if (!selected(SEL_ALL, 0))
         return;
     if (enemy >= 0 && selected(SEL_ARMED, 0)) {
         order_selected_unit(O_ATTACK, enemy, queue);
@@ -474,10 +476,10 @@ static void box_select(int x0, int y0, int x1, int y1, int add) {
         y0 = y1;
         y1 = t;
     }
-    x0 = x0 - VIEW_X + camx;
-    x1 = x1 - VIEW_X + camx;
-    y0 = y0 - VIEW_Y + camy;
-    y1 = y1 - VIEW_Y + camy;
+    x0 = VIEW_TA_X(x0);
+    x1 = VIEW_TA_X(x1);
+    y0 = VIEW_TA_Y(y0);
+    y1 = VIEW_TA_Y(y1);
     if (!add)
         deselect_all();
     for (i = 0; i < unit_hi; i++) {
@@ -502,8 +504,20 @@ static void box_select(int x0, int y0, int x1, int y1, int add) {
 
 /* ------------------------------------------------------------ the side panel */
 
-#define PIC_Y 154
-#define BTN_Y 154
+#define TAB_Y TT_ST(132, 66) /* the BUILD and ORDERS tabs */
+#define PIC_Y TT_ST(154, 77)  /* the build pictures, two across and three down */
+
+/* The slot of the build picture at a point of the side panel, or -1 */
+static int pic_slot(int x, int y) {
+    if (x >= VIEW_X || y < PIC_Y || y >= PIC_Y + 3 * PIC)
+        return -1;
+    return (y - PIC_Y) / PIC * 2 + (x >= PIC);
+}
+#define BTN_Y PIC_Y
+/* the order buttons' columns, and the rows' step */
+#define BTN_X0 TT_ST(6, 3)
+#define BTN_X1 TT_ST(68, 34)
+#define BTN_DY TT_ST(34, 17)
 
 /* What a builder's menu offers: its options the mission lets the player build */
 static int menu_options(int unit, uint16_t* out) {
@@ -526,15 +540,15 @@ static const struct {
     int btn, mode, x, y;
     char key;
 } order_buttons[] = {
-    {BTN_MOVE, M_MOVE, 6, BTN_Y, 'M'},
-    {BTN_ATTACK, M_ATTACK, 68, BTN_Y, 'A'},
-    {BTN_STOP, -1, 6, BTN_Y + 34, 'S'},
-    {BTN_PATROL, M_PATROL, 68, BTN_Y + 34, 'P'},
-    {BTN_GUARD, M_GUARD, 6, BTN_Y + 68, 'G'},
-    {BTN_DGUN, M_DGUN, 68, BTN_Y + 68, 'D'},
-    {BTN_RECLAIM, M_RECLAIM, 6, BTN_Y + 102, 'R'},
-    {BTN_CAPTURE, M_CAPTURE, 68, BTN_Y + 102, 'T'},
-    {BTN_REPAIR, M_REPAIR, 6, BTN_Y + 136, 'E'},
+    {BTN_MOVE, M_MOVE, BTN_X0, BTN_Y, 'M'},
+    {BTN_ATTACK, M_ATTACK, BTN_X1, BTN_Y, 'A'},
+    {BTN_STOP, -1, BTN_X0, BTN_Y + BTN_DY, 'S'},
+    {BTN_PATROL, M_PATROL, BTN_X1, BTN_Y + BTN_DY, 'P'},
+    {BTN_GUARD, M_GUARD, BTN_X0, BTN_Y + 2 * BTN_DY, 'G'},
+    {BTN_DGUN, M_DGUN, BTN_X1, BTN_Y + 2 * BTN_DY, 'D'},
+    {BTN_RECLAIM, M_RECLAIM, BTN_X0, BTN_Y + 3 * BTN_DY, 'R'},
+    {BTN_CAPTURE, M_CAPTURE, BTN_X1, BTN_Y + 3 * BTN_DY, 'T'},
+    {BTN_REPAIR, M_REPAIR, BTN_X0, BTN_Y + 4 * BTN_DY, 'E'},
 };
 
 #define NORDER_BUTTONS ((int)(sizeof order_buttons / sizeof order_buttons[0]))
@@ -550,29 +564,28 @@ static void stop_selected(void) {
 static void order_button(int b) {
     if (order_buttons[b].mode < 0)
         stop_selected();
-    else if (nselected)
+    else if (selected(SEL_ALL, 0))
         mode = order_buttons[b].mode;
 }
 
 static void panel_click(int x, int y, int right) {
     int mu = menu_unit();
     /* the two tabs */
-    if (y >= 130 && y < 150) {
-        page = x < 64 ? 0 : 1;
+    if (y >= TAB_Y - TT_ST(2, 1) && y < TAB_Y + TT_ST(18, 10)) {
+        page = x < VIEW_X / 2 ? 0 : 1;
         snd_play(SND_BUTTON, 1);
         return;
     }
     if (page == 0 && mu >= 0) {
-        int slot;
-        if (y >= PIC_Y && y < PIC_Y + 192) {
-            slot = ((y - PIC_Y) / 64) * 2 + (x >= 64);
+        int slot = pic_slot(x, y);
+        if (slot >= 0) {
             {
                 int bt = build_option(mu, slot);
                 Unit* u = &units[mu];
                 if (bt < 0)
                     return;
                 if (unittypes[u->type].kind == UK_FACTORY) {
-                    int n = (tt_shift() & 1) ? 5 : 1;
+                    int n = (sys_shift() & 1) ? 5 : 1;
                     if (factory_queue(u, bt, right ? -n : n))
                         snd_play(SND_ADDBUILD, 1);
                 } else {
@@ -583,10 +596,10 @@ static void panel_click(int x, int y, int right) {
             }
             return;
         }
-        if (y >= PIC_Y + 196 && y < PIC_Y + 216) {
+        if (y >= PIC_Y + TT_ST(196, 98) && y < PIC_Y + TT_ST(216, 108)) {
             uint16_t opts[MAX_BUILD];
             int pages = (menu_options(mu, opts) + 5) / 6;
-            build_page = (build_page + (x < 64 ? pages - 1 : 1)) % (pages ? pages : 1);
+            build_page = (build_page + (x < VIEW_X / 2 ? pages - 1 : 1)) % (pages ? pages : 1);
             snd_play(SND_BUTTON, 1);
         }
         return;
@@ -595,7 +608,7 @@ static void panel_click(int x, int y, int right) {
         int i;
         for (i = 0; i < NORDER_BUTTONS; i++) {
             int bx = order_buttons[i].x, by = order_buttons[i].y;
-            if (x >= bx && x < bx + 54 && y >= by && y < by + 30) {
+            if (x >= bx && x < bx + TT_ST(54, 27) && y >= by && y < by + TT_ST(30, 15)) {
                 snd_play(SND_BUTTON, 1);
                 if (order_buttons[i].mode < 0)
                     stop_selected();
@@ -618,42 +631,43 @@ static void draw_side_panel(uint8_t* scr) {
     int mu = menu_unit();
     uint16_t opts[MAX_BUILD];
     char s[32];
-    gfx_clip(0, 128, 127, 447);
-    draw_button(scr, BTN_BUILD, 4, 132, page == 0);
-    draw_button(scr, BTN_ORDERS, 66, 132, page == 1);
+    gfx_clip(0, MINI, VIEW_X - 1, VIEW_Y + VIEW_H - 1);
+    draw_button(scr, BTN_BUILD, TT_ST(4, 2), TAB_Y, page == 0);
+    draw_button(scr, BTN_ORDERS, TT_ST(66, 33), TAB_Y, page == 1);
     if (page == 0 && mu >= 0) {
         const Unit* u = &units[mu];
         int slot, nopts = menu_options(mu, opts);
         for (slot = 0; slot < 6; slot++) {
-            int k = build_page * 6 + slot, bt, px = (slot & 1) * 64, py = PIC_Y + (slot >> 1) * 64, n;
+            int k = build_page * 6 + slot, bt, px = (slot & 1) * PIC, py = PIC_Y + (slot >> 1) * PIC, n;
             if (k >= nopts)
                 continue;
             bt = opts[k];
             {
                 const uint16_t* pic = unit_pic(bt);
                 if (pic)
-                    gfx_image(scr, pic, px, py, 4, 64);
+                    gfx_image(scr, pic, px, py, PIC / 16, PIC);
                 else
-                    gfx_text(scr, px + 4, py + 24, unittypes[bt].name, C_WHITE);
+                    gfx_text(scr, px + TT_ST(4, 2), py + TT_ST(24, 12), unittypes[bt].name, C_WHITE);
             }
             n = factory_queued(u, bt);
             if (n) {
                 sprintf(s, "%d", n);
-                gfx_fill(scr, px + 2, py + 2, px + 4 + gfx_text_width(s), py + 13, C_BLACK);
-                gfx_text(scr, px + 3, py + 2, s, C_YELLOW);
+                gfx_fill(scr, px + TT_ST(2, 1), py + TT_ST(2, 1), px + TT_ST(4, 2) + gfx_text_width(s), py + TT_ST(13, 8),
+                         C_BLACK);
+                gfx_text(scr, px + TT_ST(3, 2), py + TT_ST(2, 1), s, C_YELLOW);
             }
             if (mode == M_BUILD && bt == build_type)
-                gfx_rect(scr, px, py, px + 63, py + 63, C_GREEN);
+                gfx_rect(scr, px, py, px + PIC - 1, py + PIC - 1, C_GREEN);
             /* a frame being built shows how far along it is */
             if (u->nano >= 0 && units[u->nano].alive && units[u->nano].type == bt &&
                 (units[u->nano].flags & UF_UNBUILT)) {
-                int w = built_of(&units[u->nano], 60);
-                gfx_fill(scr, px + 2, py + 58, px + 2 + w, py + 61, C_GREEN);
+                int w = built_of(&units[u->nano], TT_ST(60, 29));
+                gfx_fill(scr, px + TT_ST(2, 1), py + TT_ST(58, 29), px + TT_ST(2, 1) + w, py + TT_ST(61, 30), C_GREEN);
             }
         }
         if (nopts > 6) {
-            draw_button(scr, BTN_PREV, 8, PIC_Y + 198, 0);
-            draw_button(scr, BTN_NEXT, 74, PIC_Y + 198, 0);
+            draw_button(scr, BTN_PREV, TT_ST(8, 4), PIC_Y + TT_ST(198, 99), 0);
+            draw_button(scr, BTN_NEXT, TT_ST(74, 37), PIC_Y + TT_ST(198, 99), 0);
         }
     } else {
         int i;
@@ -665,14 +679,18 @@ static void draw_side_panel(uint8_t* scr) {
                 order_buttons[i].y,
                 order_buttons[i].mode == mode
             );
-        if (!nselected)
+        if (!selected(SEL_ALL, 0))
+#if TARGET_TT
             gfx_text(scr, 8, BTN_Y + 176, "No units selected", C_LGREY);
+#else
+            gfx_text_box(scr, 4, BTN_Y + 88, VIEW_X - 8, "No units selected", C_LGREY);
+#endif
     }
 }
 
 /* ------------------------------------------------------------ what each screen holds */
 
-/* The battlefield is drawn from two buffers in TT-RAM: a background, the
+/* The battlefield is drawn from two buffers, in TT-RAM on a TT: a background, the
  * terrain with the trees and wrecks over it and the fog over what is
  * unexplored, and a composite, the background
  * with this frame's moving things. Both are rings the size of the view: the
@@ -684,13 +702,14 @@ static void draw_side_panel(uint8_t* scr) {
  * A screen that already shows this view has only the 16x16 cells that changed
  * copied to it; one that shows another has the whole view copied. */
 #define RING_G (VIEW_W / 16) /* groups across */
-#define RING_H VIEW_H
+#define RING_H ((VIEW_H + 15) & ~15) /* rows: whole cells, as many as the view or a few more */
 #define RING_STRIDE (RING_G * 8)
 #define CELL_ROWS (RING_H / 16)
 #define VIEW_COLS (VIEW_W / 16)
-#define VIEW_ROWS (VIEW_H / 16)
+#define VIEW_ROWS ((VIEW_H + 15) / 16)
+#define RING_ALL (0xFFFFFFFFUL >> (32 - RING_G)) /* a cell row's bits, all set */
 
-/* tt_flip() hands the screens out in turn, so each is drawn again every
+/* sys_flip() hands the screens out in turn, so each is drawn again every
  * NSCREENS frames: the composite's marks are kept for that many */
 #define NMARKS NSCREENS
 
@@ -718,13 +737,17 @@ typedef struct {
 
 /* The missions start unmapped: ground no unit of the player's has seen is
  * black, on the battlefield and the minimap. explored[] holds a byte a
- * 32x32 sight cell of the map as drawn (x, and y on screen). After each tick
- * a unit that came into a new cell explores the disc of its sight. The
- * black's edges are the demo's fog tiles (common.fog): tile tx, ty lies at
- * 32 * tx + 16, 32 * ty + 16, across the corners of four sight cells, so a
+ * 32x32 sight cell of TA's map as drawn (x, and y on screen): 32 of the
+ * battlefield's pixels on the TT, 16 on the ST. After each tick a unit
+ * that came into a new cell explores the disc of its sight. The black's
+ * edges are the demo's fog tiles (common.fog), a sight cell square on the
+ * battlefield: tile tx, ty lies half a tile right of and below sight cell
+ * tx, ty, across the corners of four sight cells, so a
  * cell uncovered changes the four tiles over it, and the background draws
  * those again. */
-#define EX_SHIFT 5 /* a sight cell is 32 pixels */
+#define EX_SHIFT 5                       /* a sight cell is 32 of TA's pixels */
+#define EX_BF (EX_SHIFT - BF_SHIFT)      /* and 32 or 16 of the battlefield's */
+#define FOG_TILE (1 << EX_BF)            /* a fog tile's side on the battlefield */
 #define EX_NONE 0xFFFF
 /* sized to the map when a mission starts (ex_alloc()): explored is ex_h
  * rows of ex_stride bytes, fog_dirty fog_stride */
@@ -745,7 +768,7 @@ static int mini_any;
 static void* ex_block;
 
 static void ex_free(void) {
-    tt_free(ex_block);
+    sys_free(ex_block);
     ex_block = 0;
 }
 
@@ -756,7 +779,7 @@ static int ex_alloc(void) {
     ex_h = (mission.h + 1) / 2;
     ex_stride = (ex_w + 3) & ~3;
     fog_stride = ex_stride + 4;
-    ex_block = tt_alloc_any((int32_t)ex_stride * ex_h + (int32_t)(ex_h + 2) * fog_stride + ex_h + 16);
+    ex_block = sys_alloc_any((int32_t)ex_stride * ex_h + (int32_t)(ex_h + 2) * fog_stride + ex_h + 16);
     if (!ex_block)
         return 0;
     p = (uint8_t*)(((uint32_t)ex_block + 3) & ~3UL);
@@ -773,7 +796,7 @@ static int ex_alloc(void) {
 
 static int explored_at(int x, int y) {
     int cx = x >> EX_SHIFT, cy = y >> EX_SHIFT;
-    return cx < 0 || cy < 0 || cx >= ex_w || cy >= ex_h || explored[cy * ex_stride + cx];
+    return cx < 0 || cy < 0 || cx >= ex_w || cy >= ex_h || explored[mul16(cy, ex_stride) + cx];
 }
 
 /* Whether an enemy is shown, given where it stands on screen (unit_screen_y()) */
@@ -790,7 +813,7 @@ static int unit_shown(const Unit* u) {
 /* Explores cells c0..c1 of row r, and notes the fog tiles and minimap rows
  * over those it uncovers */
 static void explore_row(int r, int c0, int c1) {
-    uint8_t* e = explored + r * ex_stride;
+    uint8_t* e = explored + mul16(r, ex_stride);
     int c = c0;
     for (;;) {
         int start;
@@ -810,8 +833,8 @@ static void explore_row(int r, int c0, int c1) {
         while (c <= c1 && !e[c])
             e[c++] = 1;
         /* tiles start - 1..c - 1 in tile rows r - 1 and r */
-        memset(fog_dirty + r * fog_stride + start, 1, (size_t)(c - start + 1));
-        memset(fog_dirty + (r + 1) * fog_stride + start, 1, (size_t)(c - start + 1));
+        memset(fog_dirty + mul16(r, fog_stride) + start, 1, (size_t)(c - start + 1));
+        memset(fog_dirty + mul16(r + 1, fog_stride) + start, 1, (size_t)(c - start + 1));
         if (r < fog_t0)
             fog_t0 = r;
         if (r + 1 > fog_t1)
@@ -954,7 +977,7 @@ static void set_pieces(void) {
 }
 
 /* Ring cells a bit each, a word a cell row: bit c is ring column c */
-_Static_assert(RING_G == 32, "a cell row's bits are a word");
+_Static_assert(RING_G <= 32, "a cell row's bits are a word");
 static uint32_t dirty[CELL_ROWS]; /* the cells to draw again this frame */
 static uint32_t trans[CELL_ROWS]; /* those this frame's shots, effects and boxes went over */
 
@@ -975,9 +998,9 @@ static int ring_cells(int x0, int y0, int x1, int y1, int* rr, uint32_t* cols) {
         return 0;
     c0 = (x0 >> 4) & (RING_G - 1);
     n = (x1 >> 4) - (x0 >> 4) + 1;
-    m = n >= 32 ? 0xFFFFFFFFUL : (1UL << n) - 1;
-    *cols = c0 ? m << c0 | m >> (32 - c0) : m;
-    *rr = ring_rr0 + (y0 >> 4) - ring_r0; /* 0 to 26 rows on: wrapped by a subtraction */
+    m = n >= RING_G ? RING_ALL : (1UL << n) - 1;
+    *cols = c0 ? (m << c0 | m >> (RING_G - c0)) & RING_ALL : m;
+    *rr = ring_rr0 + (y0 >> 4) - ring_r0; /* 0 to CELL_ROWS rows on: wrapped by a subtraction */
     if (*rr >= CELL_ROWS)
         *rr -= CELL_ROWS;
     return (y1 >> 4) - (y0 >> 4) + 1;
@@ -1096,38 +1119,36 @@ static void comp_blit(int how, const int16_t* spr, int x, int y, int arg) {
     comp_draw(how, spr, x, y, arg);
 }
 
+/* What follows draws on the composite what is not a unit, and marks it */
+
 static void comp_fill(int x0, int y0, int x1, int y1, int c) {
     const Piece* p;
     FOR_PIECES(p, x0, y0, x1, y1)
         gfx_fill(comp, x0 + p->dx, y0 + p->dy, x1 + p->dx, y1 + p->dy, c);
+    mark(x0, y0, x1, y1);
 }
 
 static void comp_rect(int x0, int y0, int x1, int y1, int c) {
     const Piece* p;
     FOR_PIECES(p, x0, y0, x1, y1)
         gfx_rect(comp, x0 + p->dx, y0 + p->dy, x1 + p->dx, y1 + p->dy, c);
+    mark(x0, y0, x1, y1);
 }
 
 static void comp_line(int x0, int y0, int x1, int y1, int c) {
+    int lx = x0 < x1 ? x0 : x1, ty = y0 < y1 ? y0 : y1, rx = x0 > x1 ? x0 : x1, by = y0 > y1 ? y0 : y1;
     const Piece* p;
-    FOR_PIECES(p, x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 > x1 ? x0 : x1, y0 > y1 ? y0 : y1)
+    FOR_PIECES(p, lx, ty, rx, by)
         gfx_line(comp, x0 + p->dx, y0 + p->dy, x1 + p->dx, y1 + p->dy, c);
+    mark(lx, ty, rx, by);
 }
 
 static void comp_text(int x, int y, const char* s, int c) {
+    int x1 = x + gfx_text_width(s), y0 = y - TT_ST(4, 2), y1 = y + TT_ST(16, 8);
     const Piece* p;
-    FOR_PIECES(p, x, y - 4, x + gfx_text_width(s), y + 16)
+    FOR_PIECES(p, x, y0, x1, y1)
         gfx_text(comp, x + p->dx, y + p->dy, s, c);
-}
-
-static void draw_line(int x0, int y0, int x1, int y1, int c) {
-    comp_line(x0, y0, x1, y1, c);
-    mark(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 > x1 ? x0 : x1, y0 > y1 ? y0 : y1);
-}
-
-static void draw_fill(int x0, int y0, int x1, int y1, int c) {
-    comp_fill(x0, y0, x1, y1, c);
-    mark(x0, y0, x1, y1);
+    mark(x, y0, x1, y1);
 }
 
 /* Whether a feature is drawn on its own: it has a sprite, not baked in the map */
@@ -1171,12 +1192,13 @@ static void sort_features(void) {
     }
 }
 
-/* A feature's sprite reaches FEAT_SIDE pixels either side of its place on
- * screen, FEAT_UP above it and FEAT_DOWN below */
-#define FEAT_SIDE 80
-#define FEAT_UP 96
-#define FEAT_DOWN 16
+/* A feature's sprite reaches FEAT_SIDE battlefield pixels either side of
+ * its place on screen, FEAT_UP above it and FEAT_DOWN below */
+#define FEAT_SIDE BF(80)
+#define FEAT_UP BF(96)
+#define FEAT_DOWN BF(16)
 
+#if TARGET_TT
 /* Lays the fog over rows ya..yb (of one 16-pixel cell row gy) of a piece,
  * cells gx0..gx1. A 16-pixel cell gx, gy is one quarter of fog tile
  * (gx - 1) / 2, (gy - 1) / 2; past the map's edges, the nearest sight cell
@@ -1190,8 +1212,8 @@ static void fog_rows(const Piece* p, int gy, int ya, int yb, int gx0, int gx1) {
         r0 = ex_h - 1;
     if (r1 >= ex_h)
         r1 = ex_h - 1;
-    e0 = explored + r0 * ex_stride;
-    e1 = explored + r1 * ex_stride;
+    e0 = explored + mul16(r0, ex_stride);
+    e1 = explored + mul16(r1, ex_stride);
     for (gx = gx0; gx <= gx1; gx++) {
         int ti = (gx - 1) >> 1, a = ti < 0 ? 0 : ti >= ex_w ? ex_w - 1 : ti, b = ti + 1 >= ex_w ? ex_w - 1 : ti + 1;
         int pat = (e0[a] ? 0 : 1) | (e0[b] ? 0 : 2) | (e1[a] ? 0 : 4) | (e1[b] ? 0 : 8), y;
@@ -1217,6 +1239,74 @@ static void fog_rows(const Piece* p, int gy, int ya, int yb, int gx0, int gx1) {
         }
     }
 }
+#else
+/* The pattern of unexplored corners of fog tile ti in the tile row whose
+ * top and bottom sight cells are e0 and e1; past the map's edges, the
+ * nearest sight cell on it stands in */
+static inline int fog_pat(const uint8_t* e0, const uint8_t* e1, int ti) {
+    int a = ti, b = ti + 1;
+    if (a < 0 || b >= ex_w) {
+        a = ti < 0 ? 0 : ti >= ex_w ? ex_w - 1 : ti;
+        b = ti + 1 >= ex_w ? ex_w - 1 : ti + 1 < 0 ? 0 : ti + 1;
+    }
+    return (e0[a] ? 0 : 1) | (e0[b] ? 0 : 2) | (e1[a] ? 0 : 4) | (e1[b] ? 0 : 8);
+}
+
+/* A fog tile's quarter, 8 rows of a byte: qx and qy 0 left and top, 1
+ * right and bottom */
+static const uint8_t* fog_quarter(int ti, int tj, int pat, int qx, int qy) {
+    return common.fog + ((((ti * 7 + tj * 13) & 3) * 16 + pat) * 4 + qy * 2 + qx) * 8;
+}
+
+/* Lays the fog over rows ya..yb (of one 16-pixel cell row gy) of a piece,
+ * cells gx0..gx1. Cell gx, gy is a quarter each of four fog tiles: its top
+ * half of tiles gx - 1 and gx in row gy - 1, its bottom half of the same in
+ * row gy, the left of each half of tile gx - 1 and the right of tile gx. */
+static void fog_rows(const Piece* p, int gy, int ya, int yb, int gx0, int gx1) {
+    int h;
+    for (h = 0; h < 2; h++) {
+        int y0 = gy * 16 + h * 8, y1 = y0 + 7, tj = gy - 1 + h, r0 = tj, r1 = tj + 1, gx, pr;
+        const uint8_t *e0, *e1;
+        if (y0 < ya)
+            y0 = ya;
+        if (y1 > yb)
+            y1 = yb;
+        if (y0 > y1)
+            continue;
+        r0 = r0 < 0 ? 0 : r0 >= ex_h ? ex_h - 1 : r0;
+        r1 = r1 < 0 ? 0 : r1 >= ex_h ? ex_h - 1 : r1;
+        e0 = explored + mul16(r0, ex_stride);
+        e1 = explored + mul16(r1, ex_stride);
+        /* a cell's right tile is the next one's left */
+        pr = fog_pat(e0, e1, gx0 - 1);
+        for (gx = gx0; gx <= gx1; gx++) {
+            int pl = pr, y;
+            const uint8_t *kl, *kr;
+            uint16_t* w;
+            pr = fog_pat(e0, e1, gx);
+            if (!(pl | pr))
+                continue;
+            w = (uint16_t*)(bg + (y0 + p->dy) * RING_STRIDE + ((gx * 16 + p->dx) >> 4) * 8);
+            if ((pl & pr) == 15) {
+                for (y = y0; y <= y1; y++, w += RING_STRIDE / 2) {
+                    ((uint32_t*)w)[0] = 0;
+                    ((uint32_t*)w)[1] = 0;
+                }
+                continue;
+            }
+            kl = fog_quarter(gx - 1, tj, pl, 1, 1 - h);
+            kr = fog_quarter(gx, tj, pr, 0, 1 - h);
+            for (y = y0; y <= y1; y++, w += RING_STRIDE / 2) {
+                uint16_t k = (uint16_t)(kl[y & 7] << 8 | kr[y & 7]);
+                w[0] &= k;
+                w[1] &= k;
+                w[2] &= k;
+                w[3] &= k;
+            }
+        }
+    }
+}
+#endif
 
 /* Draws one piece's part of the background over its terrain: battlefield
  * x0..x1 (on group edges), y0..y1, all inside the piece */
@@ -1224,9 +1314,10 @@ static void bg_render_piece(const Piece* p, int x0, int y0, int x1, int y1) {
     int i, lo, hi, zlo, zhi;
     gfx_clip(x0 + p->dx, y0 + p->dy, x1 + p->dx, y1 + p->dy);
     /* the features are in order of z, and a feature's y on screen is z less at
-     * most 127 (half the greatest height): find the first that can reach */
-    zlo = y0 - FEAT_DOWN;
-    zhi = y1 + FEAT_UP + 127;
+     * most 127 of TA's pixels (half the greatest height): find the first that
+     * can reach */
+    zlo = WORLD(y0 - FEAT_DOWN);
+    zhi = WORLD(y1 + FEAT_UP) + 127;
     lo = 0;
     hi = nfeat_order;
     while (lo < hi) {
@@ -1238,13 +1329,13 @@ static void bg_render_piece(const Piece* p, int x0, int y0, int x1, int y1) {
     }
     for (i = lo; i < nfeat_order && feats[feat_order[i]].z <= zhi; i++) {
         const Feature* f = &feats[feat_order[i]];
-        int sy;
-        if (f->x < x0 - FEAT_SIDE || f->x > x1 + FEAT_SIDE)
+        int sx = BF(f->x), sy;
+        if (sx < x0 - FEAT_SIDE || sx > x1 + FEAT_SIDE)
             continue;
-        sy = ground_screen_y(f->x, f->z);
+        sy = BF(ground_screen_y(f->x, f->z));
         if (sy < y0 - FEAT_DOWN || sy > y1 + FEAT_UP)
             continue;
-        gfx_sprite(bg, feat_sprite(f->type), f->x + p->dx, sy + p->dy);
+        gfx_sprite(bg, feat_sprite(f->type), sx + p->dx, sy + p->dy);
     }
     /* the fog over what no unit has explored */
     for (i = (y0 < 0 ? 0 : y0) >> 4; i <= y1 >> 4; i++)
@@ -1262,6 +1353,11 @@ static void bg_render(int x0, int y0, int x1, int y1) {
         x0 = 0;
     if (x1 > mapw - 1)
         x1 = mapw - 1;
+    /* the rings can hold a few rows more than the view, past the map's end */
+    if (y1 > maph - 1)
+        y1 = maph - 1;
+    if (y0 > y1)
+        return;
     clipped = 0; /* bg_render_piece() sets clips of its own */
     /* every piece's terrain, drawn together, then the rest piece by piece:
      * the pieces never meet */
@@ -1313,8 +1409,8 @@ static void bg_update(void) {
         /* the fog tiles over cells uncovered: a run of them at a time */
         for (t = fog_t0; t <= fog_t1; t++) {
             const uint8_t* row = fog_dirty + t * fog_stride;
-            int y0 = t * 32 - 16, c = 0, start;
-            if (y0 + 31 < top || y0 > bottom)
+            int y0 = t * FOG_TILE - FOG_TILE / 2, c = 0, start;
+            if (y0 + FOG_TILE - 1 < top || y0 > bottom)
                 continue;
             for (;;) {
                 while (c < fog_stride && !row[c])
@@ -1324,16 +1420,17 @@ static void bg_update(void) {
                 start = c;
                 while (c < fog_stride && row[c])
                     c++;
-                if (c * 32 - 17 >= left && start * 32 - 16 <= right)
-                    bg_render(start * 32 - 16, y0, c * 32 - 17, y0 + 31);
+                if (c * FOG_TILE - FOG_TILE / 2 - 1 >= left && start * FOG_TILE - FOG_TILE / 2 <= right)
+                    bg_render(start * FOG_TILE - FOG_TILE / 2, y0, c * FOG_TILE - FOG_TILE / 2 - 1,
+                              y0 + FOG_TILE - 1);
             }
         }
         if (feat_dirty_x0 <= feat_dirty_x1)
             bg_render(
-                feat_dirty_x0 - FEAT_SIDE,
-                feat_dirty_y0 - FEAT_UP,
-                feat_dirty_x1 + FEAT_SIDE,
-                feat_dirty_y1 + FEAT_DOWN
+                BF(feat_dirty_x0) - FEAT_SIDE,
+                BF(feat_dirty_y0) - FEAT_UP,
+                BF(feat_dirty_x1) + FEAT_SIDE,
+                BF(feat_dirty_y1) + FEAT_DOWN
             );
     }
     for (t = fog_t0; t <= fog_t1; t++)
@@ -1345,11 +1442,12 @@ static void bg_update(void) {
     feat_dirty_x1 = -1;
 }
 
-/* Whether a row of 32 cells has none marked, looked at four cells at a time */
-_Static_assert(RING_G == 32 && VIEW_COLS == 32, "row_clear() looks at rows of 32 cells");
+/* Whether a row of the view's cells, 32 on the TT or 16 on the ST, has none
+ * marked, looked at four cells at a time */
+_Static_assert(VIEW_COLS == 32 || VIEW_COLS == 16, "row_clear() looks at rows of 32 or 16 cells");
 static int row_clear(const uint8_t* m) {
     const uint32_t* w = (const uint32_t*)m;
-    return !(w[0] | w[1] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7]);
+    return !(w[0] | w[1] | w[2] | w[3] | (VIEW_COLS == 32 ? w[4] | w[5] | w[6] | w[7] : 0));
 }
 
 /* Readies the composite: the background in the cells to draw again */
@@ -1394,13 +1492,19 @@ static void view_row(uint32_t* d, const uint8_t* row, int c, int n) {
         d[i] = a[i];
 }
 
+/* The ring row of the view's first row, set by comp_to_screen() */
+static int view_rr;
+
 /* Copies view rows y0..y1, screen groups k0..k1, from the composite to the
  * screen comp_to_screen() batches for: in up to four blits, where the ring
  * wraps across and down */
 static void copy_view(int y0, int y1, int k0, int k1) {
-    int c = ring_mod((camx >> 4) + k0, RING_G), n = k1 - k0 + 1;
+    int c = ((camx >> 4) + k0) & (RING_G - 1), n = k1 - k0 + 1;
     int first = RING_G - c < n ? RING_G - c : n, rest = n - first;
-    int rr = ring_mod(camy + y0, RING_H), h = y1 - y0 + 1, top = RING_H - rr < h ? RING_H - rr : h;
+    int rr = view_rr + y0, h = y1 - y0 + 1, top;
+    if (rr >= RING_H)
+        rr -= RING_H;
+    top = RING_H - rr < h ? RING_H - rr : h;
     int x = VIEW_X + k0 * 16, y = VIEW_Y + y0;
     gfx_batch_add(x, y, c * 16, rr, first * 16, top);
     if (rest)
@@ -1415,6 +1519,7 @@ static void copy_view(int y0, int y1, int k0, int k1) {
 /* Copies to the screen what changed in the composite since it was last copied there */
 static void comp_to_screen(uint8_t* scr) {
     int r, k, g0 = camx >> 4, age = (int)(game_frames - S->last_frame);
+    view_rr = ring_mod(camy, RING_H);
     gfx_batch(scr, comp);
     if (S->cam_x != camx || S->cam_y != camy || age < 1 || age > NMARKS) {
         S->cam_x = camx;
@@ -1437,7 +1542,7 @@ static void comp_to_screen(uint8_t* scr) {
             int j = 0;
             uint32_t v = since[rr];
             if (cg)
-                v = v >> cg | v << (32 - cg); /* bit j for screen group j */
+                v = (v >> cg | v << (RING_G - cg)) & RING_ALL; /* bit j for screen group j */
             while (v) {
                 int j0;
                 for (; !(v & 1); v >>= 1)
@@ -1458,7 +1563,7 @@ static void comp_to_screen(uint8_t* scr) {
                     continue;
                 while (n + 1 < VIEW_COLS && S->extra[r][n + 1])
                     n++;
-                copy_view(r * 16, r * 16 + 15, k, n);
+                copy_view(r * 16, r * 16 + 15 < VIEW_H ? r * 16 + 15 : VIEW_H - 1, k, n);
                 k = n;
             }
         }
@@ -1470,20 +1575,26 @@ static void comp_to_screen(uint8_t* scr) {
 
 /* ------------------------------------------------------------ the bars */
 
-static void
-draw_resource(uint8_t* scr, int x, int32_t have, int32_t store, int32_t income, int colour) {
+/* A resource's bar is RES_W pixels long; the line below the battlefield
+ * starts at INFO_X, with a line of text at INFO_Y0 and one at INFO_Y1 */
+#define RES_W TT_ST(100, 50)
+#define INFO_X TT_ST(140, 70)
+#define INFO_Y0 TT_ST(452, 185)
+#define INFO_Y1 TT_ST(464, 192)
+
+static void draw_resource(uint8_t* scr, int x, int32_t have, int32_t store, int32_t income, int colour) {
     char s[32];
-    int w = store > 0 ? (int)((int64_t)(have >> 8) * 100 / store) : 0;
-    if (w > 100)
-        w = 100;
+    int w = store > 0 ? (int)((int64_t)(have >> 8) * RES_W / store) : 0;
+    if (w > RES_W)
+        w = RES_W;
     if (w < 0)
         w = 0;
-    gfx_fill(scr, x, 9, x + 100, 12, C_BLACK);
-    gfx_fill(scr, x, 9, x + w, 12, colour);
+    gfx_fill(scr, x, TT_ST(9, 4), x + RES_W, TT_ST(12, 6), C_BLACK);
+    gfx_fill(scr, x, TT_ST(9, 4), x + w, TT_ST(12, 6), colour);
     sprintf(s, "%ld", (long)(have >> 8));
-    gfx_text(scr, x, 16, s, C_WHITE);
+    gfx_text(scr, x, TT_ST(16, 8), s, C_WHITE);
     sprintf(s, "%ld", (long)store);
-    gfx_text(scr, x + 100 - gfx_text_width(s), 16, s, C_LGREY);
+    gfx_text(scr, x + RES_W - gfx_text_width(s), TT_ST(16, 8), s, C_LGREY);
     sprintf(
         s,
         "%c%ld.%ld",
@@ -1491,7 +1602,7 @@ draw_resource(uint8_t* scr, int x, int32_t have, int32_t store, int32_t income, 
         (long)((income < 0 ? -income : income) * TICKS / 256),
         (long)((income < 0 ? -income : income) * TICKS * 10 / 256 % 10)
     );
-    gfx_text(scr, x + 108, 5, s, income >= 0 ? C_GREEN : C_RED);
+    gfx_text(scr, x + RES_W + TT_ST(8, 4), TT_ST(5, 2), s, income >= 0 ? C_GREEN : C_RED);
 }
 
 /* The units under the pointer, found once a frame (and again if it moves):
@@ -1500,14 +1611,14 @@ static int under[2];
 static int hover_unit(void) {
     static int32_t frame = -1;
     static int hover, x, y;
-    if (frame != game_frames || x != mx() || y != my()) {
+    if (frame != game_frames || x != input_x() || y != input_y()) {
         frame = game_frames;
-        x = mx();
-        y = my();
+        x = input_x();
+        y = input_y();
         under[0] = under[1] = hover = -1;
         if (in_view(x, y)) {
             int d[2];
-            units_at(x - VIEW_X + camx, y - VIEW_Y + camy, 3, unit_shown, under, d);
+            units_at(VIEW_TA_X(x), VIEW_TA_Y(y), 3, unit_shown, under, d);
             hover = nearer_of(under, d);
         }
     }
@@ -1516,10 +1627,10 @@ static int hover_unit(void) {
 
 /* The unit type of the build picture under the pointer, or -1 */
 static int hover_pic(void) {
-    int mu = menu_unit(), x = mx(), y = my();
-    if (page != 0 || mu < 0 || x >= 128 || y < PIC_Y || y >= PIC_Y + 192)
+    int mu = menu_unit(), slot = pic_slot(input_x(), input_y());
+    if (page != 0 || mu < 0 || slot < 0)
         return -1;
-    return build_option(mu, ((y - PIC_Y) / 64) * 2 + (x >= 64));
+    return build_option(mu, slot);
 }
 
 /* The bars' parts (BAR_METAL ...), the last about the unit under the pointer
@@ -1529,25 +1640,33 @@ static int hover_pic(void) {
 static const struct {
     int16_t x0, y0, x1, y1;
 } bar_box[NBARS] = {
-    {208, 0, 399, VIEW_Y - 1},
-    {464, 0, SCREEN_W - 1, VIEW_Y - 1},
+    {TT_ST(208, 96), 0, TT_ST(399, 207), VIEW_Y - 1},
+    {TT_ST(464, 224), 0, SCREEN_W - 1, VIEW_Y - 1},
     {VIEW_X, VIEW_Y + VIEW_H, SCREEN_W - 1, SCREEN_H - 1},
 };
+
+/* The unit the line below the battlefield is about: the one under the
+ * pointer (hover), else the first selected, or -1 */
+static int info_unit(int* hover) {
+    int sel = -1;
+    *hover = hover_unit();
+    if (*hover >= 0)
+        sel = *hover;
+    else
+        selected(SEL_ALL, &sel);
+    return sel;
+}
 
 static uint32_t bar_key(int part) {
     const Player* p = &players[PLAYER];
     uint32_t k;
-    int h, sel = -1;
+    int h, sel;
     if (part == BAR_METAL)
         return (uint32_t)(p->metal >> 8) * 31 + (uint32_t)p->mstore * 7 + (uint32_t)p->mincome * 3;
     if (part == BAR_ENERGY)
         return (uint32_t)(p->energy >> 8) * 31 + (uint32_t)p->estore * 7 + (uint32_t)p->eincome * 3;
-    h = hover_unit();
-    if (h >= 0)
-        sel = h;
-    else if (nselected)
-        selected(SEL_ALL, &sel);
-    k = (uint32_t)(sel + 1) * 1009 + (uint32_t)nselected * 77 + (h >= 0);
+    sel = info_unit(&h);
+    k = (uint32_t)(sel + 1) * 1009 + (uint32_t)selected(SEL_ALL, 0) * 77 + (h >= 0);
     if (sel >= 0) {
         const Unit* u = &units[sel];
         k += (uint32_t)u->hp * 3 + u->paralyzed + (uint32_t)u->owner * 8191 +
@@ -1561,35 +1680,31 @@ static uint32_t bar_key(int part) {
 /* The line below the battlefield */
 static void draw_info(uint8_t* scr) {
     char s[96];
-    int sel = -1, hover;
-    hover = hover_unit();
-    if (hover >= 0)
-        sel = hover;
-    else if (nselected)
-        selected(SEL_ALL, &sel);
+    int hover, sel = info_unit(&hover);
     if (hover_pic() >= 0)
         sel = -1;
     if (sel >= 0) {
         const Unit* u = &units[sel];
         const UnitType* t = &unittypes[u->type];
-        int w = (int)((int64_t)u->hp * 100 / (t->maxhp ? t->maxhp : 1));
+        int w = (int)((int64_t)u->hp * 100 / (t->maxhp ? t->maxhp : 1)), n = selected(SEL_ALL, 0);
         if (w < 0)
             w = 0;
-        if (nselected > 1 && hover < 0)
-            sprintf(s, "%s - %s  (%d selected)", t->title, t->desc, nselected);
+        if (n > 1 && hover < 0)
+            sprintf(s, "%s - %s  (%d selected)", t->title, t->desc, n);
         else
             sprintf(s, "%s - %s", t->title, t->desc);
-        gfx_text(scr, 140, 452, s, u->owner == PLAYER ? C_WHITE : C_RED);
-        gfx_fill(scr, 140, 468, 240, 472, C_BLACK);
-        gfx_fill(scr, 140, 468, 140 + w, 472, w > 50 ? C_GREEN : (w > 25 ? C_YELLOW : C_RED));
+        gfx_text(scr, INFO_X, INFO_Y0, s, u->owner == PLAYER ? C_WHITE : C_RED);
+        gfx_fill(scr, INFO_X, TT_ST(468, 194), INFO_X + 100 / TT_ST(1, 2), TT_ST(472, 196), C_BLACK);
+        gfx_fill(scr, INFO_X, TT_ST(468, 194), INFO_X + w / TT_ST(1, 2), TT_ST(472, 196),
+                 w > 50 ? C_GREEN : (w > 25 ? C_YELLOW : C_RED));
         if (u->flags & UF_UNBUILT) {
             sprintf(s, "Being built: %d%%", built_of(u, 100));
-            gfx_text(scr, 250, 464, s, C_GREEN);
+            gfx_text(scr, TT_ST(250, 125), INFO_Y1, s, C_GREEN);
         } else if (u->paralyzed) {
-            gfx_text(scr, 250, 464, "Paralyzed", C_YELLOW);
+            gfx_text(scr, TT_ST(250, 125), INFO_Y1, "Paralyzed", C_YELLOW);
         } else {
             sprintf(s, "%ld/%d", (long)u->hp, t->maxhp);
-            gfx_text(scr, 250, 464, s, C_LGREY);
+            gfx_text(scr, TT_ST(250, 125), INFO_Y1, s, C_LGREY);
         }
     }
     {
@@ -1597,18 +1712,18 @@ static void draw_info(uint8_t* scr) {
         if (bt >= 0) {
             const UnitType* t = &unittypes[bt];
             sprintf(s, "%s - %s", t->title, t->desc);
-            gfx_text(scr, 140, 452, s, C_WHITE);
+            gfx_text(scr, INFO_X, INFO_Y0, s, C_WHITE);
             sprintf(
                 s,
                 "Metal %lu   Energy %lu",
                 (unsigned long)t->metalcost,
                 (unsigned long)t->energycost
             );
-            gfx_text(scr, 140, 464, s, C_YELLOW);
+            gfx_text(scr, INFO_X, INFO_Y1, s, C_YELLOW);
         }
     }
     if (sim_tick_count - sim_message_tick < TICKS * 4)
-        gfx_text(scr, 420, 464, sim_message, C_YELLOW);
+        gfx_text(scr, TT_ST(420, 210), INFO_Y1, sim_message, C_YELLOW);
 }
 
 /* A part of the bars, clipped to its box */
@@ -1616,9 +1731,9 @@ static void draw_bar(uint8_t* scr, int part) {
     const Player* p = &players[PLAYER];
     gfx_clip(bar_box[part].x0, bar_box[part].y0, bar_box[part].x1, bar_box[part].y1);
     if (part == BAR_METAL)
-        draw_resource(scr, 212, p->metal, p->mstore, p->mincome, C_SILVER);
+        draw_resource(scr, TT_ST(212, 106), p->metal, p->mstore, p->mincome, C_SILVER);
     else if (part == BAR_ENERGY)
-        draw_resource(scr, 466, p->energy, p->estore, p->eincome, C_YELLOW);
+        draw_resource(scr, TT_ST(466, 233), p->energy, p->estore, p->eincome, C_YELLOW);
     else
         draw_info(scr);
     gfx_clip_full();
@@ -1627,7 +1742,7 @@ static void draw_bar(uint8_t* scr, int part) {
 static uint32_t side_key(void) {
     int mu = menu_unit(), i;
     uint32_t k = (uint32_t)page * 7 + (uint32_t)mode * 131 + (uint32_t)(build_type + 1) * 1031 +
-                 (uint32_t)build_page * 17 + (uint32_t)(mu + 1) * 4099 + (uint32_t)nselected * 3;
+                 (uint32_t)build_page * 17 + (uint32_t)(mu + 1) * 4099 + (uint32_t)selected(SEL_ALL, 0) * 3;
     if (mu >= 0) {
         const Unit* u = &units[mu];
         for (i = 0; i < 6; i++)
@@ -1640,23 +1755,23 @@ static uint32_t side_key(void) {
 
 /* The minimap as explored: the mission's, black where no unit has been */
 static uint16_t* mini;
-static uint16_t mini_cx[128], mini_cy[128]; /* the sight cell under the minimap's each column and row */
+static uint16_t mini_cx[MINI], mini_cy[MINI]; /* the sight cell under the minimap's each column and row */
 
 /* What the minimap last showed, to draw again only the rows that change: each
  * unit's dot (0 for none, else 1 << 31, whether it is selected, its colour,
  * row and column), and the view's box */
 static uint32_t mini_dot[MAX_UNITS];
 static int mini_hi, mini_box[4];
-static uint8_t mini_redraw[128]; /* ui's rows to draw again */
-static int32_t mini_serial;      /* the minimap's version in ui */
-static int32_t mini_row[128];    /* the version in which each of ui's first 128 rows last changed */
+static uint8_t mini_redraw[MINI]; /* ui's rows to draw again */
+static int32_t mini_serial;       /* the minimap's version in ui */
+static int32_t mini_row[MINI];    /* the version in which each of ui's first MINI rows last changed */
 
 static void mini_start(void) {
     int i;
-    for (i = 0; i < mission.mw && i < 128; i++)
-        mini_cx[i] = (uint16_t)(((2 * i + 1) * mapw / (2 * mission.mw)) >> EX_SHIFT);
-    for (i = 0; i < mission.mh && i < 128; i++)
-        mini_cy[i] = (uint16_t)(((2 * i + 1) * maph / (2 * mission.mh)) >> EX_SHIFT);
+    for (i = 0; i < mission.mw && i < MINI; i++)
+        mini_cx[i] = (uint16_t)(((2 * i + 1) * mapw / (2 * mission.mw)) >> EX_BF);
+    for (i = 0; i < mission.mh && i < MINI; i++)
+        mini_cy[i] = (uint16_t)(((2 * i + 1) * maph / (2 * mission.mh)) >> EX_BF);
     memset(mini_dirty, 1, (size_t)ex_h);
     mini_any = 1;
     memset(mini_dot, 0, sizeof mini_dot);
@@ -1669,7 +1784,7 @@ static void mini_start(void) {
  * rows over the same cell row share their masks */
 static void mini_update(void) {
     int y, g, b, groups = mission.mw / 16, last = -1;
-    uint16_t m[8];
+    uint16_t m[MINI / 16];
     for (y = 0; y < mission.mh; y++) {
         const uint16_t* s = mission.minimap + y * groups * 4;
         uint16_t* d = mini + y * groups * 4;
@@ -1678,13 +1793,14 @@ static void mini_update(void) {
             continue;
         mini_redraw[minimap_oy + y] = 1;
         if (cy != last) {
-            const uint8_t* e = explored + cy * ex_stride;
+            /* explored[] holds 0 or 1: the bits are added in, left to right */
+            const uint8_t* e = explored + mul16(cy, ex_stride);
+            const uint16_t* cx = mini_cx;
             last = cy;
             for (g = 0; g < groups; g++) {
                 uint16_t k = 0;
                 for (b = 0; b < 16; b++)
-                    if (e[mini_cx[g * 16 + b]])
-                        k |= (uint16_t)(0x8000 >> b);
+                    k = (uint16_t)(k + k + e[*cx++]);
                 m[g] = k;
             }
         }
@@ -1700,12 +1816,22 @@ static void mini_update(void) {
 }
 
 /* A unit's dot on the minimap, as mini_dot holds it */
+/* A battlefield x or y on the minimap: they are 0 to mapw and maph or a
+ * view's width past them, below 32768, so the products fit in 32 bits */
+static int mini_x(int bx) {
+    return minimap_ox + (int)divu16(mulu16(bx, mission.mw), mapw);
+}
+
+static int mini_y(int by) {
+    return minimap_oy + (int)divu16(mulu16(by, mission.mh), maph);
+}
+
 static uint32_t mini_dot_of(const Unit* u) {
     uint32_t x, y;
     if (!u->alive || (!unit_shown(u) && !(u->flags & UF_ON_RADAR)))
         return 0;
-    x = (uint32_t)(minimap_ox + (int)((u->x >> FIX) * mission.mw / mapw)) & 0x3FF;
-    y = (uint32_t)(minimap_oy + (int)((u->z >> FIX) * mission.mh / maph)) & 0x3FF;
+    x = (uint32_t)mini_x(BF(u->x >> FIX)) & 0x3FF;
+    y = (uint32_t)mini_y(BF(u->z >> FIX)) & 0x3FF;
     return 0x80000000UL | (uint32_t)((u->flags & UF_SELECTED) != 0) << 24 |
            (uint32_t)(unittypes[u->type].side ? C_RED : C_BLUE) << 20 | y << 10 | x;
 }
@@ -1733,10 +1859,10 @@ static void mini_mark_dot(uint32_t d) {
 static int draw_minimap(uint8_t* scr) {
     int i, y, y0, ox = minimap_ox, oy = minimap_oy, groups = mission.mw / 16, hi;
     int box[4];
-    box[0] = ox + camx * mission.mw / mapw;
-    box[1] = oy + camy * mission.mh / maph;
-    box[2] = ox + (camx + VIEW_W) * mission.mw / mapw - 1;
-    box[3] = oy + (camy + VIEW_H) * mission.mh / maph - 1;
+    box[0] = mini_x(camx);
+    box[1] = mini_y(camy);
+    box[2] = mini_x(camx + VIEW_W) - 1;
+    box[3] = mini_y(camy + VIEW_H) - 1;
     if (mini_any)
         mini_update();
     if (memcmp(box, mini_box, sizeof box)) {
@@ -1780,7 +1906,7 @@ static int draw_minimap(uint8_t* scr) {
             if (!d)
                 continue;
             y = (int)(d >> 10 & 0x3FF);
-            if (y < 128 && mini_redraw[y]) {
+            if (y < MINI && mini_redraw[y]) {
                 pts[n].x = (int16_t)x;
                 pts[n].y = (int16_t)y;
                 cols[n++] = c;
@@ -1788,7 +1914,7 @@ static int draw_minimap(uint8_t* scr) {
                 pts[n].y = (int16_t)y;
                 cols[n++] = c;
             }
-            if (d >> 24 & 1 && y + 1 < 128 && mini_redraw[y + 1]) {
+            if (d >> 24 & 1 && y + 1 < MINI && mini_redraw[y + 1]) {
                 pts[n].x = (int16_t)x;
                 pts[n].y = (int16_t)(y + 1);
                 cols[n++] = C_WHITE;
@@ -1829,14 +1955,85 @@ static void sort_draw(int n) {
     }
 }
 
+#if TARGET_ST
+/* The selection's boxes this frame, drawn together a piece at a time: the
+ * corners as two lists of runs, the health bars as one a colour. A call
+ * of STDL's costs its set-up, a few thousand cycles on a 68000, and with
+ * every unit selected four a box were a fifth of a frame. */
+#define SEL_BOXES 64
+static struct {
+    int16_t x, top, bot, r, w;
+    uint8_t colour; /* the bar's, 1 to 3 */
+} sel_box[SEL_BOXES];
+static int nsel_box;
+
+static void flush_selection(void) {
+    static gfx_span h[SEL_BOXES * 4], v[SEL_BOXES * 4], bar[4][SEL_BOXES];
+    static const uint8_t bar_colour[4] = {C_BLACK, C_GREEN, C_YELLOW, C_RED};
+    int i, k, c;
+    for (k = 0; k < npieces; k++) {
+        const Piece* p = &pieces[k];
+        int nh = 0, nb[4] = {0, 0, 0, 0};
+        for (i = 0; i < nsel_box; i++) {
+            int x = sel_box[i].x, r = sel_box[i].r, sx, t0, b0;
+            gfx_span* q;
+            if (x - r > p->x1 || x + r < p->x0 || sel_box[i].top > p->y1 || sel_box[i].bot + 2 < p->y0)
+                continue;
+            sx = x + p->dx;
+            t0 = sel_box[i].top + p->dy;
+            b0 = sel_box[i].bot + p->dy;
+            /* the corners' eight lines, 3 pixels each */
+            q = h + nh;
+            q[0].x = q[2].x = (int16_t)(sx - r);
+            q[1].x = q[3].x = (int16_t)(sx + r - 2);
+            q[0].y = q[1].y = (int16_t)t0;
+            q[2].y = q[3].y = (int16_t)b0;
+            q = v + nh;
+            q[0].x = q[2].x = (int16_t)(sx - r);
+            q[1].x = q[3].x = (int16_t)(sx + r);
+            q[0].y = q[1].y = (int16_t)t0;
+            q[2].y = q[3].y = (int16_t)(b0 - 2);
+            for (c = 0; c < 4; c++)
+                h[nh + c].len = v[nh + c].len = 3;
+            nh += 4;
+            q = &bar[0][nb[0]++];
+            q->x = (int16_t)(sx - r);
+            q->y = (int16_t)(b0 + 2);
+            q->len = (int16_t)(2 * r + 1);
+            c = sel_box[i].colour;
+            q = &bar[c][nb[c]++];
+            q->x = (int16_t)(sx - r);
+            q->y = (int16_t)(b0 + 2);
+            q->len = (int16_t)(sel_box[i].w + 1);
+        }
+        if (!nh)
+            continue;
+        clip_to(p);
+        gfx_hspans(comp, h, nh, C_WHITE);
+        gfx_vspans(comp, v, nh, C_WHITE);
+        for (c = 0; c < 4; c++)
+            if (nb[c])
+                gfx_hspans(comp, bar[c], nb[c], bar_colour[c]);
+    }
+    nsel_box = 0;
+}
+
+#endif
+
+/* A selected unit's box, at x, y on the battlefield: its corners, and its
+ * health under it */
 static void draw_selection(const Unit* u, int x, int y) {
     const UnitType* t = &unittypes[u->type];
-    int r = t->radius + 2, top = y - t->top - 2, bot = y + 4, l = 4, w;
+    int r = BF(t->radius) + TT_ST(2, 1), top = y - BF(t->top) - TT_ST(2, 1), bot = y + TT_ST(4, 2), w;
+#if TARGET_TT
+    int l = 4;
     const Piece* p;
+#endif
     if (t->kind != UK_MOBILE) {
-        r = t->footx * 8;
-        bot = y + t->footz * 8 - 4;
+        r = BF(t->footx * 8);
+        bot = y + BF(t->footz * 8) - TT_ST(4, 2);
     }
+#if TARGET_TT
     /* the health bar: hp is at most 65535, so this fits 32 bits */
     w = (int)(u->hp * 2 * r / (t->maxhp ? t->maxhp : 1));
     if (w < 0)
@@ -1859,6 +2056,20 @@ static void draw_selection(const Unit* u, int x, int y) {
         gfx_fill(comp, sx - r, b0 + 2, sx - r + w, b0 + 3, w > r ? C_GREEN : (w > r / 2 ? C_YELLOW : C_RED));
     }
     mark(x - r, top, x + r, bot + 3);
+#else
+    /* the health bar: hp is at most 65535 and the box under 256 wide, so
+     * this is a 16-bit multiply and a 32 by 16-bit division */
+    w = u->hp <= 0 || !t->maxhp ? 0 : (int)divu16(mulu16(u->hp < t->maxhp ? u->hp : t->maxhp, 2 * r), t->maxhp);
+    if (nsel_box == SEL_BOXES)
+        flush_selection();
+    sel_box[nsel_box].x = (int16_t)x;
+    sel_box[nsel_box].top = (int16_t)top;
+    sel_box[nsel_box].bot = (int16_t)bot;
+    sel_box[nsel_box].r = (int16_t)r;
+    sel_box[nsel_box].w = (int16_t)w;
+    sel_box[nsel_box++].colour = (uint8_t)(w > r ? 1 : w > r / 2 ? 2 : 3);
+    mark(x - r, top, x + r, bot + 2);
+#endif
 }
 
 /* What each unit drew on the composite last frame. A unit that draws the
@@ -1908,7 +2119,7 @@ static void units_changed(int n) {
         t = &unittypes[u->type];
         d = &drawn[i];
         spr = unit_frame(u->type, t->ndirs == 16 ? ((u->heading + 2048) >> 12) & 15 : 0);
-        sx = u->x >> FIX;
+        sx = BF(u->x >> FIX);
         sy = draw_y[i];
         if (u->flags & UF_UNBUILT) {
             look = LOOK_NANO;
@@ -1960,7 +2171,8 @@ static void units_changed(int n) {
  * coordinates (y as on screen) */
 static void draw_battlefield(void) {
     int i, n = 0, grew;
-    int x0 = camx - 96, x1 = camx + VIEW_W + 96, y0 = camy - 64, y1 = camy + VIEW_H + 128;
+    /* what can reach into the view, in TA's pixels */
+    int x0 = WORLD(camx) - 96, x1 = WORLD(camx + VIEW_W) + 96, y0 = WORLD(camy) - 64, y1 = WORLD(camy + VIEW_H) + 128;
     uint32_t tt0 = HZ200;
     for (i = 0; i < unit_hi && n < MAX_DRAW; i++) {
         const Unit* u = &units[i];
@@ -1977,7 +2189,7 @@ static void draw_battlefield(void) {
             continue;
         t = &unittypes[u->type];
         lift = unit_lift(u);
-        draw_y[i] = (int16_t)(gy - lift);
+        draw_y[i] = (int16_t)BF(gy - lift);
         /* buildings sort by their back edge, so units in front of them come
          * later; aircraft come after everything on the ground */
         if (t->kind != UK_MOBILE)
@@ -2041,7 +2253,7 @@ static void draw_battlefield(void) {
         if (sx < x0 - 200 || sx > x1 + 200 || tx < x0 - 200 || tx > x1 + 200 || sy < y0 - 200 ||
             sy > y1 + 200)
             continue;
-        draw_line(sx, sy, tx, ty, C_GREEN);
+        comp_line(BF(sx), BF(sy), BF(tx), BF(ty), C_GREEN);
     }
     /* shots and beams */
     for (i = 0; i < MAX_PROJ; i++) {
@@ -2055,17 +2267,17 @@ static void draw_battlefield(void) {
         pz = p->z >> FIX;
         if (px < x0 || px > x1 || pz < y0 || pz > y1)
             continue;
-        sx = px;
-        sy = ground_screen_y(px, pz) - (p->y >> 8);
+        sx = BF(px);
+        sy = BF(ground_screen_y(px, pz) - (p->y >> 8));
         if (w->kind == WK_DGUN) {
-            draw_fill(sx - 3, sy - 3, sx + 3, sy + 3, C_YELLOW);
-            comp_fill(sx - 1, sy - 1, sx + 1, sy + 1, C_WHITE);
+            comp_fill(sx - TT_ST(3, 2), sy - TT_ST(3, 2), sx + TT_ST(3, 2), sy + TT_ST(3, 2), C_YELLOW);
+            comp_fill(sx - TT_ST(1, 0), sy - TT_ST(1, 0), sx + TT_ST(1, 0), sy + TT_ST(1, 0), C_WHITE);
         } else if (w->kind == WK_ROCKET) {
-            int bx = sx - (int)(p->vx >> (FIX + 1)), by = sy - (int)(p->vz >> (FIX + 1));
-            draw_line(bx, by, sx, sy, C_LGREY);
+            int bx = sx - BF((int)(p->vx >> (FIX + 1))), by = sy - BF((int)(p->vz >> (FIX + 1)));
+            comp_line(bx, by, sx, sy, C_LGREY);
             comp_fill(sx, sy, sx, sy, C_WHITE);
         } else {
-            draw_fill(sx, sy, sx + 1, sy + 1, C_YELLOW);
+            comp_fill(sx, sy, sx + TT_ST(1, 0), sy + TT_ST(1, 0), C_YELLOW);
         }
     }
     for (i = 0; i < MAX_BEAMS; i++) {
@@ -2074,13 +2286,13 @@ static void draw_battlefield(void) {
             continue;
         if (b->x0 < x0 - 400 || b->x0 > x1 + 400 || b->y0 < y0 - 400 || b->y0 > y1 + 400)
             continue;
-        draw_line(b->x0, b->y0, b->x1, b->y1, b->colour);
+        comp_line(BF(b->x0), BF(b->y0), BF(b->x1), BF(b->y1), b->colour);
     }
     for (i = 0; i < MAX_FX; i++) {
         const Effect* e = &fx[i];
         if (!e->alive || e->x < x0 || e->x > x1 || e->y < y0 || e->y > y1)
             continue;
-        comp_blit(BLIT_SPRITE, anim_frame(e->anim, e->frame), e->x, e->y, 0);
+        comp_blit(BLIT_SPRITE, anim_frame(e->anim, e->frame), BF(e->x), BF(e->y), 0);
     }
     for (i = 0; i < unit_hi; i++) {
         const Unit* u = &units[i];
@@ -2088,33 +2300,33 @@ static void draw_battlefield(void) {
         if (!u->alive || !(u->flags & UF_SELECTED))
             continue;
         ux = u->x >> FIX;
-        uy = unit_draw_y(u);
-        if (ux < x0 || ux > x1 || uy < y0 || uy > y1)
+        if (ux < x0 || ux > x1) /* off the view across: no need for its height */
             continue;
-        draw_selection(u, ux, uy);
+        uy = unit_draw_y(u);
+        if (uy < y0 || uy > y1)
+            continue;
+        draw_selection(u, BF(ux), BF(uy));
     }
+#if TARGET_ST
+    flush_selection();
+#endif
     /* the building being placed */
-    if (mode == M_BUILD && build_type >= 0 && in_view(mx(), my())) {
+    if (mode == M_BUILD && build_type >= 0 && in_view(input_x(), input_y())) {
         int wx, wz, bx, bz, sy, ok;
         const UnitType* t = &unittypes[build_type];
         const int16_t* spr = unit_frame(build_type, 0);
-        screen_to_world(mx(), my(), &wx, &wz);
+        screen_to_world(input_x(), input_y(), &wx, &wz);
         bx = snap_build_x(build_type, wx);
         bz = snap_build_z(build_type, wz);
         ok = can_build_at(build_type, bx, bz);
-        sy = bz - type_ground(build_type, bx, bz) / 2;
+        sy = BF(bz - type_ground(build_type, bx, bz) / 2);
+        bx = BF(bx);
         comp_blit(BLIT_TINT, spr, bx, sy, ok ? C_GREEN : C_RED);
-        comp_rect(
-            bx - t->footx * 8,
-            sy - t->footz * 8,
-            bx + t->footx * 8 - 1,
-            sy + t->footz * 8 - 1,
-            ok ? C_GREEN : C_RED
-        );
-        mark(bx - t->footx * 8, sy - t->footz * 8, bx + t->footx * 8, sy + t->footz * 8);
+        comp_rect(bx - BF(t->footx * 8), sy - BF(t->footz * 8), bx + BF(t->footx * 8) - 1,
+                  sy + BF(t->footz * 8) - 1, ok ? C_GREEN : C_RED);
     }
-    if (drag && (mb() & 1)) {
-        int dx = mx(), dy = my();
+    if (drag && (input_buttons() & 1)) {
+        int dx = input_x(), dy = input_y();
         if (dx < VIEW_X)
             dx = VIEW_X;
         if (dy < VIEW_Y)
@@ -2125,57 +2337,47 @@ static void draw_battlefield(void) {
         {
             int ax = drag_x + camx - VIEW_X, ay = drag_y + camy - VIEW_Y;
             comp_rect(ax < dx ? ax : dx, ay < dy ? ay : dy, ax > dx ? ax : dx, ay > dy ? ay : dy, C_WHITE);
-            mark(ax < dx ? ax : dx, ay < dy ? ay : dy, ax > dx ? ax : dx, ay > dy ? ay : dy);
         }
     }
     /* the pause and the mission's end, over the middle of the view */
     if (paused || sim_result) {
         int vx = camx, vy = camy;
-        if (paused) {
-            comp_blit(BLIT_SPRITE, world_sprite(world.title[TITLE_PAUSED]), vx + 200, vy + 150, 0);
-            comp_text(vx + 150, vy + 190, "Esc: resume   Q: quit to menu", C_WHITE);
-        } else {
+        const char* s = paused ? "Esc: resume   Q: quit to menu" : "Click to continue";
+        if (paused)
+            comp_blit(BLIT_SPRITE, world_sprite(world.title[TITLE_PAUSED]), vx + TT_ST(200, 100), vy + TT_ST(150, 66), 0);
+        else
             comp_blit(
                 BLIT_SPRITE,
                 world_sprite(world.title[sim_result > 0 ? TITLE_VICTORY : TITLE_DEFEAT]),
-                vx + 190,
-                vy + 150,
+                vx + TT_ST(190, 95),
+                vy + TT_ST(150, 66),
                 0
             );
-            comp_text(vx + 180, vy + 190, "Click to continue", C_WHITE);
-        }
-        mark(vx + 140, vy + 150, vx + 400, vy + 210);
+#if TARGET_TT
+        comp_text(vx + (paused ? 150 : 180), vy + 190, s, C_WHITE);
+#else
+        comp_text(vx + (VIEW_W - gfx_text_width(s)) / 2, vy + 92, s, C_WHITE);
+#endif
     }
     comp_marks();
 }
 
+/* Each mode's pointer over the battlefield; M_NONE's is what it is over */
+static const uint8_t mode_cursor[] = {CUR_NORMAL, CUR_MOVE,    CUR_ATTACK, CUR_PATROL,  CUR_GUARD,
+                                      CUR_ATTACK, CUR_RECLAIM, CUR_NORMAL, CUR_CAPTURE, CUR_REPAIR};
+
 static void draw_cursor(uint8_t* scr) {
-    int c = CUR_NORMAL, x = mx(), y = my();
+    int c = CUR_NORMAL, x = input_x(), y = input_y();
     const int16_t* spr;
     if (in_view(x, y)) {
-        if (mode == M_ATTACK || mode == M_DGUN)
-            c = CUR_ATTACK;
-        else if (mode == M_MOVE)
-            c = CUR_MOVE;
-        else if (mode == M_PATROL)
-            c = CUR_PATROL;
-        else if (mode == M_GUARD)
-            c = CUR_GUARD;
-        else if (mode == M_RECLAIM)
-            c = CUR_RECLAIM;
-        else if (mode == M_CAPTURE)
-            c = CUR_CAPTURE;
-        else if (mode == M_REPAIR)
-            c = CUR_REPAIR;
-        else if (mode == M_BUILD)
-            c = CUR_NORMAL;
-        else {
+        c = mode_cursor[mode];
+        if (mode == M_NONE) {
             hover_unit(); /* fills under[] */
             if (under[PLAYER] >= 0)
                 c = CUR_SELECT;
-            else if (nselected && under[ENEMY] >= 0 && selected(SEL_ARMED, 0))
+            else if (under[ENEMY] >= 0 && selected(SEL_ARMED, 0))
                 c = CUR_ATTACK;
-            else if (nselected && selected(SEL_MOBILE, 0))
+            else if (selected(SEL_MOBILE, 0))
                 c = CUR_MOVE;
         }
     }
@@ -2186,30 +2388,34 @@ static void draw_cursor(uint8_t* scr) {
 }
 
 /* The interface around the battlefield is drawn once a change into ui, a
- * screen-sized buffer in TT-RAM, and each screen copies the parts it lacks.
- * The panels as loaded are kept where they show, to draw on afresh: the
- * side panel's 480 rows of 8 groups, then the top bar's 32 rows of 32
- * groups, then the bottom bar's. */
+ * screen-sized buffer, and each screen copies the parts it lacks. The
+ * panels as loaded are kept where they show, to draw on afresh: the side
+ * panel's rows of VIEW_X pixels, then the top bar's rows from VIEW_X on,
+ * then the bottom bar's. */
 static uint8_t* ui;
 static uint8_t* keep;
-#define KEEP_SIDE (480 * 64)
-#define KEEP_BAR (32 * 256)
+#define SIDE_BYTES (VIEW_X / 2)
+#define BAR_BYTES ((SCREEN_W - VIEW_X) / 2)
+#define KEEP_SIDE (SCREEN_H * SIDE_BYTES)
+#define KEEP_BAR (VIEW_Y * BAR_BYTES)
+#define KEEP_BOTTOM ((SCREEN_H - VIEW_Y - VIEW_H) * BAR_BYTES)
 
 static void keep_panels(void) {
     int y;
     for (y = 0; y < SCREEN_H; y++)
-        memcpy(keep + y * 64, ui + y * LINE_BYTES, 64);
+        memcpy(keep + y * SIDE_BYTES, ui + y * LINE_BYTES, SIDE_BYTES);
     for (y = 0; y < VIEW_Y; y++)
-        memcpy(keep + KEEP_SIDE + y * 256, ui + y * LINE_BYTES + 64, 256);
+        memcpy(keep + KEEP_SIDE + y * BAR_BYTES, ui + y * LINE_BYTES + SIDE_BYTES, BAR_BYTES);
     for (y = 0; y < SCREEN_H - VIEW_Y - VIEW_H; y++)
-        memcpy(keep + KEEP_SIDE + KEEP_BAR + y * 256, ui + (VIEW_Y + VIEW_H + y) * LINE_BYTES + 64, 256);
+        memcpy(keep + KEEP_SIDE + KEEP_BAR + y * BAR_BYTES, ui + (VIEW_Y + VIEW_H + y) * LINE_BYTES + SIDE_BYTES,
+               BAR_BYTES);
 }
 
 /* The side panel's rows y0..y1 put back in ui as loaded */
 static void restore_side(int y0, int y1) {
     int y;
     for (y = y0; y <= y1; y++)
-        memcpy(ui + y * LINE_BYTES, keep + y * 64, 64);
+        memcpy(ui + y * LINE_BYTES, keep + y * SIDE_BYTES, SIDE_BYTES);
 }
 
 /* A part of the bars put back in ui as loaded: keep holds the top bar's rows,
@@ -2219,7 +2425,7 @@ static void restore_bar(int part) {
     for (y = bar_box[part].y0; y <= bar_box[part].y1; y++)
         memcpy(
             ui + y * LINE_BYTES + g * 8,
-            keep + KEEP_SIDE + (y < VIEW_Y ? y : y - VIEW_H) * 256 + (g - VIEW_X / 16) * 8,
+            keep + KEEP_SIDE + (y < VIEW_Y ? y : y - VIEW_H) * BAR_BYTES + (g - VIEW_X / 16) * 8,
             n
         );
 }
@@ -2230,12 +2436,12 @@ static int32_t side_serial, bar_serial[NBARS];
 /* Copies to the screen the minimap's rows that changed since it last had them */
 static void mini_to_screen(uint8_t* scr) {
     int y = 0, y0;
-    while (y < 128) {
+    while (y < MINI) {
         if (mini_row[y] <= S->mini_serial) {
             y++;
             continue;
         }
-        for (y0 = y; y < 128 && mini_row[y] > S->mini_serial; y++)
+        for (y0 = y; y < MINI && mini_row[y] > S->mini_serial; y++)
             ;
         gfx_copy_rect(scr, ui, 0, y0, VIEW_X - 1, y - 1);
     }
@@ -2299,7 +2505,7 @@ static int ring_diff(const uint8_t* a, const uint8_t* b, const uint32_t* skip, i
 void game_check_layers(void) {
     int y, c, bad_comp = -1, bad_scr = 0, first_c = -1, first_s = -1;
     uint32_t want[VIEW_COLS * 2];
-    uint8_t* fresh = tt_alloc_any((int32_t)RING_STRIDE * RING_H);
+    uint8_t* fresh = sys_alloc_any((int32_t)RING_STRIDE * RING_H);
     if (fresh) {
         uint8_t* kept = comp;
         int i;
@@ -2316,10 +2522,10 @@ void game_check_layers(void) {
         comp = kept;
         bad_comp = ring_diff(comp, fresh, trans, &first_c);
         gfx_untarget(fresh);
-        tt_free(fresh);
+        sys_free(fresh);
     }
     for (y = 0; y < VIEW_H; y++) {
-        const uint8_t* f = tt_front + (VIEW_Y + y) * LINE_BYTES + VIEW_X / 2;
+        const uint8_t* f = sys_front + (VIEW_Y + y) * LINE_BYTES + VIEW_X / 2;
         view_row(want, comp + ring_mod(camy + y, RING_H) * RING_STRIDE, ring_mod(camx >> 4, RING_G), VIEW_COLS);
         for (c = 0; c < VIEW_COLS; c++)
             if (memcmp((const uint8_t*)want + c * 8, f + c * 8, 8)) {
@@ -2340,14 +2546,14 @@ void game_check_layers(void) {
     );
     /* the background as kept, against the same drawn afresh */
     {
-        uint8_t* kept = tt_alloc_any((int32_t)RING_STRIDE * RING_H);
+        uint8_t* kept = sys_alloc_any((int32_t)RING_STRIDE * RING_H);
         int bad_bg, first_b;
         if (!kept)
             return;
         memcpy(kept, bg, (size_t)RING_STRIDE * RING_H);
         bg_render(ring_g0 * 16, ring_y0, (ring_g0 + RING_G) * 16 - 1, ring_y0 + RING_H - 1);
         bad_bg = ring_diff(kept, bg, 0, &first_b);
-        tt_free(kept);
+        sys_free(kept);
         test_log(
             "check: background differs from a fresh drawing in %d group rows (first row %d col %d)",
             bad_bg,
@@ -2358,13 +2564,13 @@ void game_check_layers(void) {
 }
 
 static void draw_frame(void) {
-    uint8_t* scr = tt_back;
+    uint8_t* scr = sys_back;
     uint32_t t = HZ200, t2, k;
     int i, box[4];
     {
         S = &screens[0];
         for (i = 0; i < NSCREENS; i++)
-            if (screens[i].scr == tt_back)
+            if (screens[i].scr == sys_back)
                 S = &screens[i];
     }
     if (!S->panel_ok) {
@@ -2399,7 +2605,7 @@ static void draw_frame(void) {
     k = side_key();
     if (k != ui_side_key || !side_serial) {
         ui_side_key = k;
-        restore_side(128, SCREEN_H - 1);
+        restore_side(MINI, SCREEN_H - 1);
         draw_side_panel(ui);
         side_serial++;
     }
@@ -2427,7 +2633,7 @@ static void draw_frame(void) {
         mini_to_screen(scr);
     if (S->side_serial != side_serial) {
         S->side_serial = side_serial;
-        gfx_copy_rect(scr, ui, 0, 128, VIEW_X - 1, SCREEN_H - 1);
+        gfx_copy_rect(scr, ui, 0, MINI, VIEW_X - 1, SCREEN_H - 1);
     }
     for (i = 0; i < NBARS; i++)
         if (S->bar_serial[i] != bar_serial[i]) {
@@ -2472,16 +2678,16 @@ static int handle_keys(void) {
             paused = 1;
             continue; /* Esc */
         case 0x48:
-            camy -= 64;
+            camy -= BF(64);
             break; /* arrows */
         case 0x50:
-            camy += 64;
+            camy += BF(64);
             break;
         case 0x4B:
-            camx -= 64;
+            camx -= BF(64);
             break;
         case 0x4D:
-            camx += 64;
+            camx += BF(64);
             break;
         case 0x62:
             paused = 1;
@@ -2523,9 +2729,9 @@ static int handle_keys(void) {
 }
 
 static int handle_mouse(void) {
-    uint8_t b = (uint8_t)mb();
+    uint8_t b = (uint8_t)input_buttons();
     uint8_t pressed = (uint8_t)(b & ~prev_buttons), released = (uint8_t)(~b & prev_buttons);
-    int x = mx(), y = my(), queue = tt_shift() & 1;
+    int x = input_x(), y = input_y(), queue = sys_shift() & 1;
     prev_buttons = b;
     if (sim_result) {
         if (pressed)
@@ -2573,12 +2779,12 @@ static int handle_mouse(void) {
             } else {
                 click_battlefield(x, y, queue);
             }
-        } else if (x < 128 && y >= 128) {
+        } else if (x < VIEW_X && y >= MINI) {
             panel_click(x, y, 0);
         }
     }
     /* holding the left button on the minimap moves the view */
-    if ((b & 1) && x < 128 && y < 128 && !drag) {
+    if ((b & 1) && x < VIEW_X && y < MINI && !drag) {
         int wx, wz;
         minimap_to_world(x, y, &wx, &wz);
         centre_on(wx, wz);
@@ -2594,9 +2800,9 @@ static int handle_mouse(void) {
         }
     }
     if (pressed & 2) {
-        if (x < 128 && y >= 128)
+        if (x < VIEW_X && y >= MINI)
             panel_click(x, y, 1);
-        else if (x < 128 && y < 128 && nselected) {
+        else if (x < VIEW_X && y < MINI && selected(SEL_ALL, 0)) {
             int wx, wz;
             minimap_to_world(x, y, &wx, &wz);
             order_selected_move(wx, wz, O_MOVE, queue);
@@ -2612,9 +2818,11 @@ static int handle_mouse(void) {
 
 /* ------------------------------------------------------------ the mission */
 
-/* What a mission keeps back from the sprites, for its other needs */
+/* What a mission keeps back from the sprites, for its other needs, of
+ * TT-RAM and of ST-RAM: on the ST nothing in a mission allocates, but TOS
+ * may want some */
 #define SPR_RESERVE_TT (48 * 1024L)
-#define SPR_RESERVE_ST (160 * 1024L)
+#define SPR_RESERVE_ST TT_ST(160 * 1024L, 32 * 1024L)
 #define SPR_MIN (128 * 1024L)
 #define SPR_MAX (1536 * 1024L)
 
@@ -2631,11 +2839,11 @@ static int mission_start(int difficulty) {
     int32_t tt, st, room;
     int i;
     if (!bg) {
-        bg = tt_alloc_any((int32_t)RING_STRIDE * RING_H);
-        comp = tt_alloc_any((int32_t)RING_STRIDE * RING_H);
-        ui = tt_alloc_any(SCREEN_BYTES);
-        mini = tt_alloc_any(128 / 16 * 8 * 128);
-        keep = tt_alloc_any(KEEP_SIDE + 2 * KEEP_BAR);
+        bg = sys_alloc_any((int32_t)RING_STRIDE * RING_H);
+        comp = sys_alloc_any((int32_t)RING_STRIDE * RING_H);
+        ui = sys_alloc_any(SCREEN_BYTES);
+        mini = sys_alloc_any(MINI / 16 * 8 * MINI);
+        keep = sys_alloc_any(KEEP_SIDE + KEEP_BAR + KEEP_BOTTOM);
         if (bg && comp && ui) {
             gfx_target(bg, RING_G * 16, RING_H);
             gfx_target(comp, RING_G * 16, RING_H);
@@ -2658,9 +2866,13 @@ static int mission_start(int difficulty) {
         run_error = "needs more free RAM for this mission's map";
         return 0;
     }
-    tt = (int32_t)Mxalloc(-1, 1) - SPR_RESERVE_TT;
-    st = (int32_t)Mxalloc(-1, 0) - SPR_RESERVE_ST;
+    /* the larger of what TT-RAM and ST-RAM leave */
+    tt = sys_largest(1) - SPR_RESERVE_TT;
+    st = sys_largest(0) - SPR_RESERVE_ST;
     room = tt > st ? tt : st;
+#if TARGET_ST
+    test_log("free memory for the sprites: %ld", (long)st + SPR_RESERVE_ST);
+#endif
     if (room > SPR_MAX)
         room = SPR_MAX;
     if (room < SPR_MIN || !spr_open(mission.world, room)) {
@@ -2678,11 +2890,21 @@ static void mission_end(void) {
     sim_stop();
 }
 
+/* A tick of the simulation, and what the player's units explore in it */
+static void tick(void) {
+    uint32_t t0 = HZ200;
+    sim_tick();
+    explore();
+    game_ticks_run++;
+    if (HZ200 - t0 > game_worst_sim_hz && game_frames >= 5)
+        game_worst_sim_hz = HZ200 - t0;
+}
+
 int game_run(int difficulty) {
     uint32_t last, acc = 0;
     int i, result = 0;
-    mapw = mission.w * 16;
-    maph = mission.h * 16;
+    mapw = BF(mission.w * 16);
+    maph = BF(mission.h * 16);
     if (!mission_start(difficulty)) {
         mission_end();
         return GAME_FAILED;
@@ -2692,38 +2914,36 @@ int game_run(int difficulty) {
     build_page = 0;
     paused = 0;
     drag = 0;
-    prev_buttons = (uint8_t)mb();
-    nselected = 0;
-    minimap_ox = ((128 - mission.mw) / 2) & ~15;
-    minimap_oy = (128 - mission.mh) / 2;
+    prev_buttons = (uint8_t)input_buttons();
+    minimap_ox = ((MINI - mission.mw) / 2) & ~15;
+    minimap_oy = (MINI - mission.mh) / 2;
+    test_log("map %dx%d, minimap %dx%d at %d,%d", mapw, maph, mission.mw, mission.mh, minimap_ox, minimap_oy);
     memset(ex_x, 0xFF, sizeof ex_x);
     ex_roster = sim_roster - 1; /* make the list of units that explore */
     fog_t0 = ex_h + 1;
     fog_t1 = -1;
     explore(); /* what the units see from the start; the first frame draws it all */
     game_frames = 0;
-    game_draw_hz = game_sim_hz = 0;
+    game_draw_hz = game_sim_hz = game_worst_draw_hz = game_worst_sim_hz = 0;
     game_ticks_run = 0;
     /* start looking at the Commander, or else the first of the player's units */
     {
-        int first = -1;
-        for (i = 0; i < unit_hi; i++)
-            if (units[i].alive && units[i].owner == PLAYER) {
-                if (first < 0 || (unittypes[units[i].type].flags & UF_COMMANDER))
-                    first = i;
-            }
+        int first = find_commander();
+        for (i = 0; first < 0 && i < unit_hi; i++)
+            if (units[i].alive && units[i].owner == PLAYER)
+                first = i;
         if (first >= 0)
             centre_on(units[first].x >> FIX, units[first].z >> FIX);
     }
     gfx_set_font(common.font);
-    tt_set_palette(world.palette);
+    sys_set_palette(world.palette);
     mini_start();
     side_serial = mini_serial = 0;
     memset(bar_serial, 0, sizeof bar_serial);
     ui_mini_frame = -100;
     memset(screens, 0, sizeof screens);
     for (i = 0; i < NSCREENS; i++)
-        screens[i].scr = tt_screens[i];
+        screens[i].scr = sys_screens[i];
     /* the rings hold nothing yet: the first frame draws them whole */
     bg_version = -1;
     nfeat_order = 0;
@@ -2750,18 +2970,15 @@ int game_run(int difficulty) {
             result = sim_result;
             break;
         }
-        view_x0 = camx;
-        view_y0 = camy;
-        view_x1 = camx + VIEW_W;
-        view_y1 = camy + VIEW_H;
+        view_x0 = WORLD(camx);
+        view_y0 = WORLD(camy);
+        view_x1 = WORLD(camx + VIEW_W);
+        view_y1 = WORLD(camy + VIEW_H);
         now = HZ200;
         t0 = now;
         if (game_fast) {
-            if (!paused && !sim_result) {
-                sim_tick();
-                explore();
-                game_ticks_run++;
-            }
+            if (!paused && !sim_result)
+                tick();
         } else {
             /* 15 ticks a second: 40/3 of the 200 Hz clock a tick */
             acc += (now - last) * 3;
@@ -2770,22 +2987,23 @@ int game_run(int difficulty) {
                 acc = 40 * 3; /* the machine is behind: let the game slow down */
             while (acc >= 40 && ticks < 3) {
                 acc -= 40;
-                if (!paused && !sim_result) {
-                    sim_tick();
-                    explore();
-                    game_ticks_run++;
-                }
+                if (!paused && !sim_result)
+                    tick();
                 ticks++;
             }
         }
         game_sim_hz += HZ200 - t0;
         t0 = HZ200;
         spr_frame();
+#if FULL_GAME
         snd_music(sim_tick_count - sim_last_fight < TICKS * 5);
+#endif
         snd_update();
         draw_frame();
         game_draw_hz += HZ200 - t0;
-        tt_flip();
+        if (HZ200 - t0 > game_worst_draw_hz && game_frames >= 5)
+            game_worst_draw_hz = HZ200 - t0;
+        sys_flip();
         game_frames++;
     }
     snd_silence();

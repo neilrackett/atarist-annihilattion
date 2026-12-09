@@ -11,7 +11,7 @@
 #include "sim.h"
 #include "snd.h"
 #include "trig.h"
-#include "tt.h"
+#include "sys.h"
 
 Unit units[MAX_UNITS];
 _Static_assert(sizeof(Unit) % 4 == 0, "every unit's longs as aligned as the first's");
@@ -23,7 +23,9 @@ Feature feats[MAX_FEATS];
 int nfeats;
 int32_t feat_version;
 int32_t sim_tick_count;
+#if FULL_GAME
 int32_t sim_last_fight = -10000;
+#endif
 int sim_result;
 int wind_now;
 int unit_hi;
@@ -115,7 +117,7 @@ static int dist(int dx, int dz) {
         dz = -dz;
     if (dx > 4000 || dz > 4000)
         return 8000;
-    return (int)isqrt((uint32_t)(dx * dx + dz * dz));
+    return (int)isqrt((uint32_t)(mul16(dx, dx) + mul16(dz, dz)));
 }
 
 /* dist(dx, dz) < r, without the square root */
@@ -124,7 +126,17 @@ static int within(int dx, int dz, int r) {
         return 0;
     if (dx < -4000 || dx > 4000 || dz < -4000 || dz > 4000)
         return 8000 < r;
-    return (int32_t)dx * dx + (int32_t)dz * dz < (int32_t)r * r;
+    if (r > 5700)
+        return 1; /* past the furthest such a point can be */
+    return mul16(dx, dx) + mul16(dz, dz) < mul16(r, r);
+}
+
+/* dx * dx + dz * dz, or 8000 squared where dist() gives 8000: dist(dx, dz)
+ * < r is sq_dist(dx, dz) < r * r */
+static int32_t sq_dist(int dx, int dz) {
+    if (dx < -4000 || dx > 4000 || dz < -4000 || dz > 4000)
+        return 64000000L;
+    return mul16(dx, dx) + mul16(dz, dz);
 }
 
 /* The angle whose sine and cosine go as s and c */
@@ -133,10 +145,15 @@ static uint16_t angle_of(int s, int c) {
     int a;
     if (!as && !ac)
         return 0;
+    /* the smaller over the larger, at most 256: a 32 by 16-bit division */
+    while (as > 0xFFFF || ac > 0xFFFF) {
+        as >>= 1;
+        ac >>= 1;
+    }
     if (as <= ac)
-        a = atantab[(int32_t)as * 256 / ac];
+        a = atantab[divu16((uint32_t)as << 8, (uint16_t)ac)];
     else
-        a = 16384 - atantab[(int32_t)ac * 256 / as];
+        a = 16384 - atantab[divu16((uint32_t)ac << 8, (uint16_t)as)];
     if (s >= 0 && c >= 0)
         return (uint16_t)a;
     if (s >= 0)
@@ -160,7 +177,7 @@ int ground_height(int x, int z) {
         cx = mission.w - 1;
     if (cz >= mission.h)
         cz = mission.h - 1;
-    return mission.height[cz * mission.w + cx];
+    return mission.height[mul16(cz, mission.w) + cx];
 }
 
 int type_ground(int type, int x, int z) {
@@ -390,7 +407,8 @@ static uint8_t cur_stamp;
  * of 8, each a list; pushing and taking the cheapest are a few
  * instructions each. The weighted estimate can put a cell a little below
  * the one it came from, so the queue keeps the lowest bucket that may hold
- * one, and the highest used, to clear no more than those. */
+ * one, and the highest used, to clear no more than those. q_push() puts a
+ * search's first cell in; path_run() pushes and takes in place. */
 #define QCAP (PATH_NODES * 8 + 16)
 #define QBUCKETS 8192
 #define QNONE 0xFFFF
@@ -415,20 +433,8 @@ static void q_push(int f, int c) {
         qtop = b;
 }
 
-/* Takes a cell of the cheapest bucket */
-static int q_pop(void) {
-    int e;
-    while (qhead[qmin] == QNONE)
-        qmin++;
-    e = qhead[qmin];
-    qhead[qmin] = qnext[e];
-    qcount--;
-    return qcell[e];
-}
-
 static const int8_t ddx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
 static const int8_t ddz[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-static const uint8_t dcost[8] = {10, 10, 10, 10, 14, 14, 14, 14};
 
 static int heur(int x, int z, int gx, int gz) {
     int dx = x > gx ? x - gx : gx - x, dz = z > gz ? z - gz : gz - z;
@@ -505,8 +511,10 @@ static int reachable(const Unit* u, int x, int z) {
 
 /* The path search: one at a time, given PATH_BUDGET cells a tick and
  * carried on the next tick where it stopped, so that no tick waits on a
- * long search; a unit heads straight for its goal until its path comes */
-#define PATH_BUDGET 250
+ * long search; a unit heads straight for its goal until its path comes.
+ * A cell costs a 68000 about 6000 cycles, so the TT's 250 cells made a
+ * tick of over 100 ms on an ST whenever units were sent far. */
+#define PATH_BUDGET TT_ST(250, 100)
 
 static struct {
     int u; /* the unit searched for, or -1 */
@@ -614,52 +622,113 @@ static void path_finish(void) {
     }
 }
 
+/* A neighbour of cell c, DX across and DZ down, D its direction as ddx[] and
+ * ddz[] give it: opened, or given a cheaper way, unless it is off the map,
+ * closed to the class, or a diagonal past a closed corner */
+#define PATH_STEP(D, DX, DZ)                                                        \
+    do {                                                                            \
+        int nc = c + (DZ) * stride + (DX), g;                                       \
+        if (!inner && (cx + (DX) < 0 || cz + (DZ) < 0 || cx + (DX) > w1 || cz + (DZ) > h1)) \
+            break;                                                                  \
+        if ((pb[nc] & mask) && nc != goal)                                          \
+            break;                                                                  \
+        if ((DX) && (DZ) && ((pb[c + (DX)] & mask) || (pb[nc - (DX)] & mask)))       \
+            break;                                                                  \
+        if (sv[nc] == closed)                                                       \
+            break;                                                                  \
+        g = g0 + ((DX) && (DZ) ? 14 : 10);                                          \
+        if (sv[nc] == open && gc[nc] <= g)                                          \
+            break;                                                                  \
+        sv[nc] = open;                                                              \
+        gc[nc] = (uint16_t)g;                                                       \
+        fr[nc] = (D);                                                               \
+        if (qu < QCAP - 1) {                                                        \
+            int b = (g + 2 * heur(cx + (DX), cz + (DZ), gx, gz)) >> 3, e = qu++;    \
+            qcl[e] = (uint16_t)nc;                                                  \
+            qnx[e] = qhd[b];                                                        \
+            qhd[b] = (uint16_t)e;                                                   \
+            qc++;                                                                   \
+            if (b < qmn)                                                            \
+                qmn = b;                                                            \
+            if (b > qtp)                                                            \
+                qtp = b;                                                            \
+        }                                                                           \
+    } while (0)
+
 /* Runs the search for up to budget cells, finishing it when it is done;
- * returns the cells it took */
+ * returns the cells it took. The arrays are held in locals while it runs,
+ * the queue is pushed and taken in place and the eight neighbours are
+ * written out: a byte stored through a global pointer could change any
+ * global, so GCC read them all again after each one, and with the
+ * neighbours in a loop of tables a cell cost the 68000 about 9600 cycles.
+ * It takes the same cells in the same order as before. */
 static int path_run(int budget) {
-    int used = 0, mask = sr.mask, closed = cur_stamp + 1, goal = sr.goal, d;
-    while (qcount && sr.n < PATH_NODES && used < budget) {
-        int c = q_pop(), cx = c & pmask, cz = c >> pshift, h;
-        if (stampv[c] == closed)
+    uint8_t* const sv = stampv;
+    uint16_t* const gc = gcost;
+    uint8_t* const fr = from;
+    const uint8_t* const pb = pblock;
+    uint16_t* const qhd = qhead;
+    uint16_t* const qcl = qcell;
+    uint16_t* const qnx = qnext;
+    const uint8_t open = cur_stamp, closed = (uint8_t)(cur_stamp + 1);
+    const int mask = sr.mask, goal = sr.goal, gx = sr.gx, gz = sr.gz, w1 = pw - 1, h1 = ph - 1;
+    const int stride = 1 << pshift;
+    int used = 0, n = sr.n, best = sr.best, besth = sr.besth, done = 0;
+    int qc = qcount, qu = qused, qmn = qmin, qtp = qtop;
+    while (qc && n < PATH_NODES && used < budget) {
+        int c, cx, cz, g0, e, h, inner;
+        while (qhd[qmn] == QNONE)
+            qmn++;
+        e = qhd[qmn];
+        qhd[qmn] = qnx[e];
+        qc--;
+        c = qcl[e];
+        if (sv[c] == closed)
             continue;
-        stampv[c] = (uint8_t)closed;
-        sr.n++;
+        sv[c] = closed;
+        n++;
         used++;
         if (c == goal) {
-            sr.best = c;
-            path_finish();
-            return used;
+            best = c;
+            done = 1;
+            break;
         }
-        h = heur(cx, cz, sr.gx, sr.gz);
-        if (h < sr.besth) {
-            sr.besth = h;
-            sr.best = c;
+        cx = c & pmask;
+        cz = c >> pshift;
+        h = heur(cx, cz, gx, gz);
+        if (h < besth) {
+            besth = h;
+            best = c;
         }
-        for (d = 0; d < 8; d++) {
-            int nx = cx + ddx[d], nz = cz + ddz[d], nc, g;
-            if (nx < 0 || nz < 0 || nx >= pw || nz >= ph)
-                continue;
-            nc = c + sr.doff[d];
-            if ((pblock[nc] & mask) && nc != goal)
-                continue;
-            if (d >= 4 && ((pblock[c + ddx[d]] & mask) || (pblock[c + sr.doff[d] - ddx[d]] & mask)))
-                continue;
-            if (stampv[nc] == closed)
-                continue;
-            g = gcost[c] + dcost[d];
-            if (stampv[nc] == cur_stamp && gcost[nc] <= g)
-                continue;
-            stampv[nc] = cur_stamp;
-            gcost[nc] = (uint16_t)g;
-            from[nc] = (uint8_t)d;
-            if (qused < QCAP - 1)
-                q_push(g + 2 * heur(nx, nz, sr.gx, sr.gz), nc);
-        }
+        g0 = gc[c];
+        /* a cell off the map's edges needs no bounds on its neighbours */
+        inner = cx > 0 && cz > 0 && cx < w1 && cz < h1;
+        PATH_STEP(0, 1, 0);
+        PATH_STEP(1, -1, 0);
+        PATH_STEP(2, 0, 1);
+        PATH_STEP(3, 0, -1);
+        PATH_STEP(4, 1, 1);
+        PATH_STEP(5, 1, -1);
+        PATH_STEP(6, -1, 1);
+        PATH_STEP(7, -1, -1);
     }
-    if (!qcount || sr.n >= PATH_NODES)
+    sr.n = n;
+    sr.best = best;
+    sr.besth = besth;
+    qcount = qc;
+    qused = qu;
+    qmin = qmn;
+    qtop = qtp;
+    if (done) {
+        path_finish();
+        return used;
+    }
+    if (!qc || n >= PATH_NODES)
         path_finish();
     return used ? used : 1;
 }
+
+#undef PATH_STEP
 
 /* The first unit from k0 on, and then from 0, that wants a path, or -1 */
 static int want_path_from(int k0) {
@@ -776,7 +845,7 @@ static void cover_disc(uint8_t* map, int bx, int bz, int range) {
     z1 = bz + r >= bh ? bh - 1 : bz + r;
     if (z > z1)
         return;
-    for (row = map + z * bw; z <= z1; z++, row += bw) {
+    for (row = map + brow[z]; z <= z1; z++, row += bw) {
         int d = z < bz ? bz - z : z - bz, w = wt[d];
         int x0 = bx - w < 0 ? 0 : bx - w, x1 = bx + w >= bw ? bw - 1 : bx + w;
         if (x0 <= x1)
@@ -829,11 +898,11 @@ static void update_sight(void) {
             continue;
         bx = (u->x >> FIX) / BUCKET;
         bz = (u->z >> FIX) / BUCKET;
-        if (bx >= 0 && bz >= 0 && bx < bw && bz < bh && seen[bz * bw + bx])
+        if (bx >= 0 && bz >= 0 && bx < bw && bz < bh && seen[brow[bz] + bx])
             u->flags |= UF_SEEN | UF_WAS_SEEN;
         else
             u->flags &= (uint8_t)~UF_SEEN;
-        if (bx >= 0 && bz >= 0 && bx < bw && bz < bh && radar[bz * bw + bx])
+        if (bx >= 0 && bz >= 0 && bx < bw && bz < bh && radar[brow[bz] + bx])
             u->flags |= UF_ON_RADAR;
         else
             u->flags &= (uint8_t)~UF_ON_RADAR;
@@ -994,7 +1063,7 @@ static void area_damage(int x, int z, int radius, int dmg, int attacker, int dir
     for (bz = bz0; bz <= bz1; bz++) {
         for (bx = bx0; bx <= bx1; bx++) {
             int i;
-            for (i = bucket[bz * bw + bx]; i >= 0; i = units[i].next) {
+            for (i = bucket[brow[bz] + bx]; i >= 0; i = units[i].next) {
                 Unit* u = &units[i];
                 int dx = (u->x >> FIX) - x, dz = (u->z >> FIX) - z, half, d;
                 if (!u->alive || i == direct || flies(u))
@@ -1133,8 +1202,10 @@ static void damage_unit(int idx, int dmg, int attacker, int paralyze) {
         u->hp -= dmg;
     }
     u->attacked = sim_tick_count;
+#if FULL_GAME
     if (u->owner == PLAYER || (attacker >= 0 && units[attacker].owner == PLAYER))
         sim_last_fight = sim_tick_count;
+#endif
     if (attacker >= 0 && units[attacker].alive && units[attacker].owner != u->owner)
         u->attacker = (int16_t)attacker;
     if (u->norders && u->order[0].kind == O_WAITATTACK)
@@ -1171,6 +1242,14 @@ void order_at(Unit* u, int kind, int x, int z, int queue) {
     o.x = (int16_t)x;
     o.z = (int16_t)z;
     o.target = -1;
+    order_add(u, &o, queue);
+}
+
+void order_on(Unit* u, int kind, int target, int queue) {
+    Order o;
+    memset(&o, 0, sizeof o);
+    o.kind = (uint8_t)kind;
+    o.target = (int16_t)target;
     order_add(u, &o, queue);
 }
 
@@ -1282,9 +1361,9 @@ static int fly_step(Unit* u) {
 /* One step along the way; 1 when the goal is reached */
 static int move_step(Unit* u) {
     const UnitType* t = &unittypes[u->type];
-    int x = u->x >> FIX, z = u->z >> FIX, tx, tz, dx, dz, d, final;
+    int x = u->x >> FIX, z = u->z >> FIX, tx, tz, dx, dz, final;
     int16_t diff;
-    int32_t nx, nz;
+    int32_t nx, nz, d2;
     int cls = t->moveclass;
     if (!u->has_goal || t->kind != UK_MOBILE || !t->speed)
         return 1;
@@ -1302,13 +1381,14 @@ static int move_step(Unit* u) {
     }
     dx = tx - x;
     dz = tz - z;
-    d = dist(dx, dz);
-    if (!final && d < 20) {
+    /* the distance's square, as only its size matters: d < 20, d <= 6 ... */
+    d2 = sq_dist(dx, dz);
+    if (!final && d2 < 20 * 20) {
         u->pathi++;
         return 0;
     }
-    if (final && d <= 6) {
-        if (u->npath >= MAX_PATH && u->want_path == 0 && dist(u->goalx - x, u->goalz - z) > 24) {
+    if (final && d2 < 7 * 7) {
+        if (u->npath >= MAX_PATH && u->want_path == 0 && !within(u->goalx - x, u->goalz - z, 25)) {
             u->want_path = 1;
             return 0;
         }
@@ -1325,7 +1405,7 @@ static int move_step(Unit* u) {
         u->speed += (int16_t)t->accel;
         if (u->speed > (int16_t)t->speed)
             u->speed = (int16_t)t->speed;
-        if (final && d < 24 && u->speed > (int16_t)(t->speed / 2))
+        if (final && d2 < 24 * 24 && u->speed > (int16_t)(t->speed / 2))
             u->speed = (int16_t)(t->speed / 2);
     }
     if (!u->speed)
@@ -1348,7 +1428,7 @@ static int move_step(Unit* u) {
                     u->stuck = 0;
                     u->want_path = 1;
                     /* after a few searches that lead nowhere, give the place up */
-                    if ((final && d < 48) || ++u->repaths > 4) {
+                    if ((final && d2 < 48 * 48) || ++u->repaths > 4) {
                         u->has_goal = 0;
                         u->repaths = 0;
                         return 1;
@@ -1493,11 +1573,13 @@ static void __attribute__((noinline)) search_cell(Search* s, int i) {
  * where there are units. */
 static int nearest_enemy(const Unit* u, int radius, int type) {
     Search s;
-    int x = u->x >> FIX, z = u->z >> FIX, bx0, bx1, bz0, bz1, bz, across;
-    const int16_t* heads;
+    int x = u->x >> FIX, z = u->z >> FIX, bx0, bx1, bz0, bz1, n, across;
+    const int16_t *heads, *row;
+    const uint16_t* rows; /* each row's first cell */
     if (radius > BUCKET * 3) {
         int r = radius + reach, cell = BUCKET * COARSE;
         heads = coarse[!u->owner];
+        rows = crow;
         across = cw;
         bx0 = x - r < 0 ? 0 : (x - r) / cell;
         bz0 = z - r < 0 ? 0 : (z - r) / cell;
@@ -1505,6 +1587,7 @@ static int nearest_enemy(const Unit* u, int radius, int type) {
         bz1 = (z + r) / cell < ch ? (z + r) / cell : ch - 1;
     } else {
         heads = bucket;
+        rows = brow;
         across = bw;
         bucket_range(x, z, radius, &bx0, &bx1, &bz0, &bz1);
     }
@@ -1514,8 +1597,12 @@ static int nearest_enemy(const Unit* u, int radius, int type) {
     if (bz1 < bz0)
         bz1 = bz0;
     s.u = 0;
-    for (bz = bz0; bz <= bz1; bz++) {
-        const int16_t *cell = heads + bz * across + bx0, *last = cell + (bx1 - bx0);
+    /* the first row's cells found once, then stepped: a row from the table
+     * each time kept the table in a register and the cell on the stack */
+    row = heads + rows[bz0] + bx0;
+    n = bx1 - bx0;
+    for (; bz0 <= bz1; bz0++, row += across) {
+        const int16_t *cell = row, *last = row + n;
         do {
             if (*cell >= 0) {
                 if (!s.u)
@@ -1667,18 +1754,31 @@ static void weapons_step(Unit* u, int idx) {
 
 /* Spend toward building: returns 1 when the work this tick was paid for */
 static int pay_work(int owner, const UnitType* built, int worker) {
-    /* the cost of a tick's work, kept for the last type and worker asked about */
-    static const UnitType* last_built;
-    static int last_worker;
-    static int32_t m, e;
+    /* the cost of a tick's work, kept for the last few types and workers
+     * asked about: two builders on different work took turns at one, and
+     * each turn cost two 64-bit divisions */
+    static struct {
+        const UnitType* built;
+        int worker;
+        int32_t m, e;
+    } cost[8];
+    static int next;
     Player* p = &players[owner];
-    if (built != last_built || worker != last_worker) {
+    int i;
+    int32_t m, e;
+    for (i = 0; i < 8 && (cost[i].built != built || cost[i].worker != worker); i++)
+        ;
+    if (i == 8) {
         int64_t ticks = (int64_t)built->buildtime * TICKS;
-        last_built = built;
-        last_worker = worker;
-        m = (int32_t)((int64_t)built->metalcost * worker * 256 / ticks);
-        e = (int32_t)((int64_t)built->energycost * worker * 256 / ticks);
+        i = next;
+        next = (next + 1) & 7;
+        cost[i].built = built;
+        cost[i].worker = worker;
+        cost[i].m = (int32_t)((int64_t)built->metalcost * worker * 256 / ticks);
+        cost[i].e = (int32_t)((int64_t)built->energycost * worker * 256 / ticks);
     }
+    m = cost[i].m;
+    e = cost[i].e;
     if (p->metal < m || p->energy < e)
         return 0;
     p->metal -= m;
@@ -1700,7 +1800,9 @@ static int build_work(Unit* b, int target) {
         return 0;
     v->progress += (uint32_t)worker;
     need = vt->buildtime * TICKS;
-    v->hp = (int32_t)((int64_t)vt->maxhp * v->progress / need);
+    /* maxhp is 16-bit, so the product fits 32 bits while progress does too */
+    v->hp = v->progress <= 0xFFFF ? (int32_t)(mulu16(vt->maxhp, v->progress) / need)
+                                  : (int32_t)((int64_t)vt->maxhp * v->progress / need);
     if (v->hp < 1)
         v->hp = 1;
     if (v->progress >= need) {
@@ -1865,9 +1967,7 @@ static void __attribute__((noinline)) run_script(Unit* u) {
             order_add(u, &o, 1);
             break;
         case OP_WAITATTACK:
-            o.kind = O_WAITATTACK;
-            o.target = op->a >= 0 && op->a < MAX_UNITS ? placed_idx[op->a] : -1;
-            order_add(u, &o, 1);
+            order_on(u, O_WAITATTACK, op->a >= 0 && op->a < MAX_UNITS ? placed_idx[op->a] : -1, 1);
             break;
         case OP_SELFDESTRUCT:
             sim_self_destruct((int)(u - units));
@@ -1886,9 +1986,7 @@ static void __attribute__((noinline)) run_script(Unit* u) {
                 factory_queue(u, op->a, op->b > 0 ? op->b : 1);
             break;
         case OP_GUARD:
-            o.kind = O_GUARD;
-            o.target = op->a >= 0 && op->a < MAX_UNITS ? placed_idx[op->a] : -1;
-            order_add(u, &o, 1);
+            order_on(u, O_GUARD, op->a >= 0 && op->a < MAX_UNITS ? placed_idx[op->a] : -1, 1);
             break;
         case OP_ATTACKPOS:
             order_at(u, O_FIGHT, op->a, op->b, 1);
@@ -1902,11 +2000,11 @@ static void __attribute__((noinline)) run_script(Unit* u) {
 /* A bomber's pass: at its target, then on past it, to turn and come again */
 static void bomber_run(Unit* u, const Unit* v) {
     int x = u->x >> FIX, z = u->z >> FIX, vx = v->x >> FIX, vz = v->z >> FIX;
-    if (dist(vx - x, vz - z) < 56) {
+    if (within(vx - x, vz - z, 56)) {
         set_goal(u, vx - (int)(((int32_t)SIN(u->heading) * 220) >> 14),
                  vz + (int)(((int32_t)COS(u->heading) * 220) >> 14));
-    } else if (!u->has_goal || dist(u->goalx - x, u->goalz - z) < 24 ||
-               dist(u->goalx - vx, u->goalz - vz) < 56) {
+    } else if (!u->has_goal || within(u->goalx - x, u->goalz - z, 24) ||
+               within(u->goalx - vx, u->goalz - vz, 56)) {
         set_goal(u, vx, vz);
     }
     move_step(u);
@@ -1950,7 +2048,7 @@ static int reach_unit(Unit* u, const Unit* v) {
     const UnitType* t = &unittypes[u->type];
     int x = u->x >> FIX, z = u->z >> FIX, vx = v->x >> FIX, vz = v->z >> FIX;
     int reach = t->builddist + unittypes[v->type].radius + 16;
-    if (dist(vx - x, vz - z) > reach) {
+    if (!within(vx - x, vz - z, reach + 1)) {
         set_goal(u, vx, vz);
         move_step(u);
         return 0;
@@ -2011,7 +2109,7 @@ static void __attribute__((noinline)) order_step(Unit* u, int idx, const UnitTyp
         v = &units[o->target];
         u->target = o->target;
         if (t->flags & UF_KAMIKAZE) {
-            if (dist((v->x - u->x) >> FIX, (v->z - u->z) >> FIX) < 40) {
+            if (within((v->x - u->x) >> FIX, (v->z - u->z) >> FIX, 40)) {
                 sim_self_destruct(idx);
                 return;
             }
@@ -2053,7 +2151,7 @@ static void __attribute__((noinline)) order_step(Unit* u, int idx, const UnitTyp
         v = &units[o->target];
         if (v->attacker >= 0 && units[v->attacker].alive && u->target < 0)
             u->target = v->attacker;
-        if (dist((v->x - u->x) >> FIX, (v->z - u->z) >> FIX) > 72) {
+        if (!within((v->x - u->x) >> FIX, (v->z - u->z) >> FIX, 73)) {
             set_goal(u, v->x >> FIX, (v->z >> FIX) + 40);
             move_step(u);
         } else {
@@ -2079,7 +2177,7 @@ static void __attribute__((noinline)) order_step(Unit* u, int idx, const UnitTyp
             break;
         }
         w = &weapons[t->weapon[i]];
-        if (dist(o->x - x, o->z - z) > w->range) {
+        if (!within(o->x - x, o->z - z, w->range + 1)) {
             set_goal(u, o->x, o->z);
             move_step(u);
             break;
@@ -2160,7 +2258,7 @@ static void __attribute__((noinline)) order_step(Unit* u, int idx, const UnitTyp
  * not far from home */
 static void __attribute__((noinline)) chase_attacker(Unit* u) {
     const Unit* a = &units[u->attacker];
-    if (dist((a->x >> FIX) - u->homex, (a->z >> FIX) - u->homez) < 500)
+    if (within((a->x >> FIX) - u->homex, (a->z >> FIX) - u->homez, 500))
         set_goal(u, a->x >> FIX, a->z >> FIX);
 }
 
@@ -2301,7 +2399,7 @@ static void projectiles_step(void) {
                 continue;
             if (p->target >= 0 && units[p->target].alive) {
                 const Unit* v = &units[p->target];
-                if (dist((v->x >> FIX) - x, (v->z >> FIX) - z) <= unittypes[v->type].radius + 4)
+                if (within((v->x >> FIX) - x, (v->z >> FIX) - z, unittypes[v->type].radius + 5))
                     hit = p->target;
             }
             if (hit >= 0)
@@ -2428,9 +2526,9 @@ static void economy_step(void) {
 
 static int32_t next_build;
 
-/* How the computer plays: a skirmish's builds its base, keeps builders and
- * keeps its factories busy; a campaign's follows its scripts and builds
- * from its factories now and then */
+/* How the computer plays: a campaign's follows its scripts and builds from
+ * its factories now and then; a skirmish's (the full game's) builds its
+ * base, keeps builders and keeps its factories busy */
 static struct {
     int base;        /* builds its base with its builders */
     int build_gap;   /* seconds between a factory's units */
@@ -2438,6 +2536,7 @@ static struct {
 } ai;
 static int difficulty_level;
 
+#if FULL_GAME
 static int enemy_builders(void) {
     int i, n = 0;
     for (i = 0; i < unit_hi; i++)
@@ -2447,6 +2546,7 @@ static int enemy_builders(void) {
     return n;
 }
 
+#endif
 /* Idle Core factories build, as TA's computer player would, from three minutes in */
 static void computer_build(void) {
     int i;
@@ -2466,6 +2566,7 @@ static void computer_build(void) {
         pick = t->build[rand16() % t->nbuild];
         for (k = 0; k < 4 && !(unittypes[pick].flags & UF_ARMED); k++)
             pick = t->build[rand16() % t->nbuild];
+#if FULL_GAME
         /* a skirmish's computer keeps a few builders for its base */
         if (enemy_builders() < ai.builders) {
             for (k = 0; k < t->nbuild; k++)
@@ -2475,6 +2576,7 @@ static void computer_build(void) {
                     break;
                 }
         }
+#endif
         if (pick < 0 || players[ENEMY].metal < (int32_t)unittypes[pick].metalcost << 7)
             continue;
         u->fq_type[0] = (uint16_t)pick;
@@ -2482,6 +2584,7 @@ static void computer_build(void) {
     }
 }
 
+#if FULL_GAME
 /* ------------------------------------------------------------ a skirmish's base */
 
 /* What a skirmish's computer builds, by what each building does */
@@ -2653,6 +2756,7 @@ static void computer_base(void) {
     }
 }
 
+#endif
 /* A Core unit a factory built that has nothing to do: it joins the next wave */
 static int idle_raider(const Unit* u) {
     const UnitType* t = &unittypes[u->type];
@@ -2687,7 +2791,9 @@ static void computer_nukes(void) {
 static void computer_step(void) {
     int i, n = 0, cx = 0, cz = 0, best = -1, bestd = 1 << 30;
     computer_build();
+#if FULL_GAME
     computer_base();
+#endif
     computer_nukes();
     if (sim_tick_count < next_wave)
         return;
@@ -2892,7 +2998,7 @@ static int map_alloc(void) {
         return 0;
     /* within the 8 bytes a path cell, and the explored map's, that
      * tools/convert.py's map_memory() allows */
-    map_block = tt_alloc_any(nb * 4 + nc * 4 + np * (6 + nclasses) + no + 16);
+    map_block = sys_alloc_any(nb * 4 + nc * 4 + np * (6 + nclasses) + no + 16);
     if (!map_block)
         return 0;
     p = map_block;
@@ -2937,7 +3043,7 @@ static int map_alloc(void) {
 }
 
 void sim_stop(void) {
-    tt_free(map_block);
+    sys_free(map_block);
     map_block = 0;
     nfilled = 0;
 }
@@ -2961,16 +3067,23 @@ int sim_start(int schema) {
     path_rr = 0;
     sr.u = -1;
     sim_tick_count = 0;
+#if FULL_GAME
     sim_last_fight = -10000;
+#endif
     sim_result = 0;
     had_commander = 0;
     next_wave = TICKS * 60;
     difficulty_level = schema < 3 ? schema : 1;
+#if FULL_GAME
     ai.base = mission.skirmish;
     ai.build_gap = mission.skirmish ? 6 - difficulty_level * 2 : 40 - difficulty_level * 12;
     ai.builders = mission.skirmish ? 3 : 0;
     next_build = TICKS * (mission.skirmish ? 10 : 180);
     next_base = 0;
+#else
+    ai.build_gap = 40 - difficulty_level * 12;
+    next_build = TICKS * 180;
+#endif
     last_warning = -1000;
     sim_message_tick = -1000;
     bw = (mission.w * 16 + BUCKET - 1) / BUCKET;

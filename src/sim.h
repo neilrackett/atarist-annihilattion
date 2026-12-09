@@ -25,6 +25,36 @@
 #define MAX_FEATS 2400
 #define FIX 8
 
+/* The 68000 multiplies 16 bits by 16, and divides 32 bits by 16, in an
+ * instruction each; anything wider is a library call, which costs ten
+ * times as much. These say that the values fit: in assembly, as GCC
+ * drops the casts that would say so when it knows the values' range, and
+ * calls the library for the 32-bit multiply that is left. A 68030 has a
+ * 32-bit multiply, but the 16-bit one takes 28 cycles to its 44. The
+ * operand goes in whole, in a register or as a constant, as the
+ * instruction reads its low word: cast to 16 bits, GCC kept it in a
+ * 2-byte slot on the stack, and the longs after it straddled the bus's. */
+
+/// Multiplies two values that fit in 16 bits, signed (muls.w).
+static inline int32_t mul16(int a, int b) {
+    int32_t r = a;
+    __asm__("muls.w %1,%0" : "+d"(r) : "di"(b) : "cc");
+    return r;
+}
+
+/// Multiplies two values that fit in 16 bits, unsigned (mulu.w).
+static inline uint32_t mulu16(unsigned a, unsigned b) {
+    uint32_t r = a & 0xFFFF;
+    __asm__("mulu.w %1,%0" : "+d"(r) : "di"(b) : "cc");
+    return r;
+}
+
+/// Divides by a 16-bit value, unsigned, when the quotient fits in 16 bits
+/// (divu.w).
+static inline unsigned divu16(uint32_t n, uint16_t d) {
+    __asm__("divu.w %1,%0" : "+d"(n) : "d"((uint32_t)d) : "cc");
+    return (uint16_t)n;
+}
 enum { PLAYER = 0, ENEMY = 1 };
 
 enum {
@@ -140,7 +170,9 @@ extern Feature feats[MAX_FEATS];
 extern int nfeats;
 extern int32_t feat_version; /* goes up whenever a feature appears or goes */
 extern int32_t sim_tick_count;
-extern int32_t sim_last_fight; /* the tick a unit of the player's last fought */
+#if FULL_GAME
+extern int32_t sim_last_fight; /* the tick a unit of the player's last fought, for the music */
+#endif
 extern int sim_result; /* 0 playing, 1 won, -1 lost */
 extern int wind_now;   /* energy a second a wind generator gives, before its cap */
 extern int unit_hi;    /* every living unit's index is below this */
@@ -250,6 +282,15 @@ void order_add(Unit* u, const Order* o, int queue);
 /// @param z the place's z, pixels
 /// @param queue nonzero to add it after the unit's orders, 0 to replace them
 void order_at(Unit* u, int kind, int x, int z, int queue);
+
+/// Gives a unit an order on a unit or a feature: attack, capture, guard,
+/// reclaim, repair or wait for an attack.
+///
+/// @param u the unit
+/// @param kind O_*
+/// @param target the unit or feature, or -1
+/// @param queue nonzero to add it after the unit's orders, 0 to replace them
+void order_on(Unit* u, int kind, int target, int queue);
 
 /// Stops a unit: no orders, no target, standing still.
 ///

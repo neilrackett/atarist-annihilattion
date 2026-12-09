@@ -3,7 +3,7 @@
 
 name: PR
 
-# Does it build? That is the whole job. This runs the same build as
+# Do both programs build? That is the whole job. This runs the same build as
 # release.yml, so a pull request that would break the release fails here
 # instead, and it publishes nothing and keeps no artifacts. The tests in
 # tests/ need the demo's data and Hatari, which a runner does not have:
@@ -45,5 +45,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build ANNIHILA.TOS
-        run: make
+      - name: Build ANNIHILA.TOS and NIHILIST.TOS
+        run: |
+          make
+          make TARGET=st

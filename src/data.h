@@ -5,20 +5,28 @@
 
 /*
  * The converted game data (tools/convert.py writes it; the layouts here
- * must match). Every multi-byte value is big-endian, the 68030's own order.
+ * must match). Every multi-byte value is big-endian, the 68000's own order.
  * The demo and the full game have the same files: GAME.DAT says which
- * campaigns and missions there are.
+ * campaigns and missions there are. The ST's are the same files at half
+ * the TT's scale (tools/convert.py --st): its tiles, pictures, sprites and
+ * panels, and its sounds at 6258 Hz with what a plain ST plays in their
+ * place; the units and the maps keep TA's pixels.
  */
 #ifndef DATA_H
 #define DATA_H
 
 #include <stdint.h>
+#include "target.h"
 
 #define TICKS 15          /* simulation ticks a second */
 #define MAX_UNITTYPES 320 /* the expansions' units with the game's, and a mission's allowed list's bits */
 #define NO_TYPE 0xFFFF
 #define MAX_BUILD 32 /* build options a unit type holds */
 #define MAX_CLASSES 6 /* move classes: a map cell's flags have six bits for them */
+#define TILE (32 >> BF_SHIFT) /* a terrain tile's pixels across and down */
+#define TILE_BYTES (TILE * TILE / 2) /* one, in four planes */
+#define PIC (64 >> BF_SHIFT) /* a build picture's pixels across and down */
+#define PIC_BYTES (PIC * PIC / 2) /* one, in four planes */
 
 /* ---------------------------------------------------------------- the game */
 
@@ -239,14 +247,19 @@ typedef struct {
     void* block;
 } Panel;
 
-/* COMMON.DAT: what every world shares */
+/* COMMON.DAT: what every world shares (the ST's font is its own) */
 typedef struct {
     const uint8_t* font;
     /* the fog's edges: for each of 4 sets of tiles, each pattern of
      * unexplored quarters (1 top left, 2 top right, 4 bottom left, 8 bottom
      * right), each quarter (top left, top right, bottom left, bottom right)
-     * and each of its 16 rows, the pixels left drawn */
+     * and each of its rows, the pixels left drawn: 16 rows of a word on
+     * a TT, 8 of a byte on an ST */
+#if TARGET_TT
     const uint16_t* fog;
+#else
+    const uint8_t* fog;
+#endif
 } Common;
 
 /* ---------------------------------------------------------------- missions */
@@ -315,7 +328,9 @@ typedef struct {
     char name[40];
     int w, h, tw, th, ntiles, sealevel, mw, mh, nftypes, nfeat, ncond;
     int minwind, maxwind, nschema, tidal, world, side, nneed;
+#if FULL_GAME
     int skirmish; /* set by the game for a skirmish: the computer builds its base */
+#endif
     Condition cond[8];
     uint16_t* need; /* the unit types its layouts place */
     const uint8_t* allowed; /* a bit each unit type the player may build, the first type's bit 7 */
@@ -333,11 +348,37 @@ typedef struct {
 
 /* ---------------------------------------------------------------- sounds */
 
+/* What a plain ST plays on its YM chip in a sound's place: a kind each,
+ * the converter's sorting of TA's sounds by their names */
+enum {
+    YM_NONE,
+    YM_CLICK,   /* a button, a beep */
+    YM_SELECT,  /* a unit picked */
+    YM_MOVE,    /* a unit given an order */
+    YM_DEVICE,  /* a building picked */
+    YM_CANTDO,  /* refused, or short of metal */
+    YM_WARNING, /* the Commander under attack */
+    YM_DONE,    /* a unit finished, a victory */
+    YM_NANO,    /* nanolathing */
+    YM_LASER,
+    YM_HIT,     /* a laser's hit */
+    YM_GUN,     /* cannon and light guns */
+    YM_ROCKET,
+    YM_SMALL,   /* explosions, by size */
+    YM_MEDIUM,
+    YM_LARGE,
+    YM_NUKE,
+    YM_KINDS
+};
 typedef struct {
     int n;
-    int8_t* data; /* ST-RAM */
+    int8_t* data; /* ST-RAM; none on a plain ST */
     uint32_t *ofs, *len;
+#if TARGET_TT
     uint8_t* rate; /* 0 6258 Hz, 1 12517 Hz */
+#else
+    uint8_t* ym; /* each sound's YM_ kind: all the ST's are 6258 Hz */
+#endif
 } Sounds;
 
 extern int nweapons, nunittypes, nclasses;
@@ -356,21 +397,24 @@ extern Mission mission;
 
 /// Opens a data file to read.
 ///
-/// @param name the file, such as "FILM1.DAT"
+/// @param name the file, such as "AC01.SND"
 /// @return its handle, or a negative GEMDOS error
 long data_open(const char* name);
 
+#if FULL_GAME
 /// Creates or empties a file in the data's folder, to write.
 ///
 /// @param name the file, such as "PROGRESS.DAT"
 /// @return its handle, or a negative GEMDOS error
 long data_create(const char* name);
+#endif
 
-/// Reads from a file, as Fread() does. The disk's DMA reaches only ST-RAM,
-/// so a driver copies what is bound for TT-RAM itself: older GemDrives more
-/// slowly than reading into ST-RAM and copying, newer ones faster. So the
-/// first megabyte read into TT-RAM goes half each way, through a buffer in
-/// ST-RAM and straight, and the rest the way that was faster.
+/// Reads from a file, as Fread() does. On a TT, the disk's DMA reaches only
+/// ST-RAM, so a driver copies what is bound for TT-RAM itself: older
+/// GemDrives more slowly than reading into ST-RAM and copying, newer ones
+/// faster. So the first megabyte read into TT-RAM goes half each way,
+/// through a buffer in ST-RAM and straight, and the rest the way that was
+/// faster.
 ///
 /// @param fh the file's handle
 /// @param n the bytes to read
@@ -378,12 +422,14 @@ long data_create(const char* name);
 /// @return the bytes read, or a negative GEMDOS error
 long data_read(long fh, long n, void* dst);
 
+#if TARGET_TT
 /// How data_read() reads into TT-RAM, for the test log.
 ///
 /// @param ms gets the milliseconds its trial took each way, through ST-RAM
 /// and straight, over 512 KB each
 /// @return 1 straight, 0 through ST-RAM, -1 while it is still trying both
 int data_read_way(long ms[2]);
+#endif
 
 /// Loads GAME.DAT, moving on to the data's folder: the campaigns, their
 /// missions and the music.
@@ -396,15 +442,20 @@ int load_game(void);
 /// @return 1 when loaded, 0 when not
 int load_units(void);
 
-/// Loads COMMON.DAT: the font and the fog's edges.
+/// Loads COMMON.DAT: the font (on an ST, its own) and the fog's edges.
 ///
 /// @return 1 when loaded, 0 when not
 int load_common(void);
 
-/// Loads SOUNDS.DAT into ST-RAM.
+/// Loads SOUNDS.DAT: its records, and the samples when asked for, in
+/// ST-RAM, though only the mixer reads them: on a TT, TT-RAM is the units'
+/// sprites', which are read far more. A plain ST, which has no DMA sound,
+/// reads the records alone: they say which YM effect plays in each sound's
+/// place.
 ///
+/// @param samples nonzero for the samples too, for DMA sound
 /// @return 1 when loaded, 0 when not
-int load_sounds(void);
+int load_sounds(int samples);
 
 /// Loads a world's palette, effects, cursors and titles, freeing the one
 /// loaded before (nothing when it is loaded already).
@@ -418,7 +469,8 @@ int load_world(int n);
 ///
 /// @param n the world, 1 on
 /// @param side 0 Arm, 1 Core
-/// @param[out] screen 640x480 planar: the panels, the battlefield's part black
+/// @param[out] screen the screen's size, planar: the panels, the
+/// battlefield's part black
 /// @return 1 when loaded, 0 when not
 int load_panel(int n, int side, uint8_t* screen);
 
@@ -435,13 +487,13 @@ void free_mission(void);
 ///
 /// @param name the file
 /// @param[out] pal the picture's 16 colours
-/// @return the file, its planar picture 32 bytes in; free it with tt_free()
+/// @return the file, its planar picture 32 bytes in; free it with sys_free()
 uint8_t* load_picture(const char* name, uint16_t* pal);
 
 /// Loads a text file.
 ///
 /// @param name the file
-/// @return the text, ending in a zero; free it with tt_free()
+/// @return the text, ending in a zero; free it with sys_free()
 char* load_text(const char* name);
 
 /// Says why the last load failed, as words to follow "Sorry, AnnihilaTTion ".

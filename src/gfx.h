@@ -4,8 +4,9 @@
  */
 
 /*
- * Drawing on the 640x480 screen in 16 colours and on the engine's own
- * buffers: 4 interleaved planes, 16-pixel groups of four words, drawn
+ * Drawing on the screen (640x480 on a TT, 320x200 on an ST) in 16 colours
+ * and on the engine's own buffers: 4 interleaved planes, 16-pixel groups of
+ * four words, drawn
  * through STDL surfaces over each (gfx.c), but the units' sprites and the
  * text, which are the engine's own routines. Sprites are the converter's
  * masked format (data.h); every routine clips to the current clip
@@ -92,14 +93,6 @@ void gfx_image(uint8_t* scr, const uint16_t* src, int x, int y, int groups, int 
 /// @param y1 the bottom edge, inclusive
 /// @param colour a palette entry
 void gfx_fill(uint8_t* scr, int x0, int y0, int x1, int y1, int colour);
-
-/// Sets one pixel, when it is inside the clip rectangle.
-///
-/// @param scr what is drawn on
-/// @param x the pixel's x
-/// @param y the pixel's y
-/// @param colour a palette entry
-void gfx_pixel(uint8_t* scr, int x, int y, int colour);
 
 /// Draws a line between two points, both ends included, clipped; a line
 /// longer than 1200 pixels across or down is not drawn.
@@ -232,7 +225,7 @@ typedef struct {
 } gfx_point;
 
 /// Sets pixels, a colour each, clipped, in list order, in one call of
-/// STDL's: the same pixels as a gfx_pixel() each.
+/// STDL's.
 ///
 /// @param scr what is drawn on
 /// @param p the pixels
@@ -240,11 +233,11 @@ typedef struct {
 /// @param n how many
 void gfx_points(uint8_t* scr, const gfx_point* p, const uint8_t* colours, int n);
 
-/// Names the mission's tiles, for gfx_terrain(), which copies them from
-/// surfaces over them.
+/// Names the mission's tiles, for gfx_terrain(): on a TT it copies them
+/// from surfaces over them, on an ST it draws them as an STDL tileset.
 ///
-/// @param tiles the tiles, 512 bytes each
-/// @param ntiles how many, at most 3072
+/// @param tiles the tiles, TILE_BYTES (data.h) each
+/// @param ntiles how many, on a TT at most 3072
 void gfx_tileset(const uint8_t* tiles, int ntiles);
 
 /// Sets the font text is drawn in.
@@ -285,8 +278,9 @@ int gfx_line_height(void);
 /// @return the height the text took, pixels
 int gfx_text_box(uint8_t* scr, int x, int y, int w, const char* s, int colour);
 
-/// Holds terrain from gfx_tileset()'s tiles, 32x32, unclipped, until
-/// gfx_terrain_flush() draws it.
+/// Draws terrain from gfx_tileset()'s tiles: on a TT, 32x32, unclipped, it
+/// holds it until gfx_terrain_flush() draws it; on an ST, 16x16, it draws
+/// it within the area alone at once.
 ///
 /// @param scr what is drawn on
 /// @param tilemap each map tile's tile, tw a row
@@ -300,7 +294,7 @@ int gfx_text_box(uint8_t* scr, int x, int y, int w, const char* s, int colour);
 void gfx_terrain(uint8_t* scr, const uint16_t* tilemap, int tw, int camx, int camy, int vx, int vy, int vw, int vh);
 
 /// Draws the terrain gfx_terrain() held, a call of STDL's for each surface
-/// of tiles.
+/// of tiles; nothing on an ST, which drew it already.
 ///
 /// @param scr what it was held for
 void gfx_terrain_flush(uint8_t* scr);

@@ -4,7 +4,8 @@ AnnihilaTTion plays Total Annihilation's own missions, units and maps,
 converted for the TT on a modern computer: the free demo's, or the full
 game's from your own CDs, with its two expansions' if you have those too.
 None of them is part of this repository: you download the demo, or make
-images of your CDs, and `build.sh` does the rest.
+images of your CDs, and `build.sh` does the rest. The same goes for
+[Total NihiliST](#total-nihilist), the demo for the ST.
 
 ## What you need
 
@@ -49,9 +50,9 @@ game data is read out of the installer.
    minute) into `dist/DATA`, with pictures of the converted art in
    `build/previews`. It is converted again whenever the converter changes.
 3. `ANNIHILA.TOS` is compiled (`Makefile`, `src/`) through `stcmd` into
-   `dist`, beside `DATA`, its objects in `build`, with STDL's archive built
-   by the same compiler for the 68030 (`extern/stdl/libstdl-elf.a`). `dist`
-   then holds only what the TT needs.
+   `dist`, beside `DATA`, its objects in `build/tt`, with STDL's archive
+   built by the same compiler for the 68030 (`build/tt/libstdl-elf.a`).
+   `dist` then holds only what the TT needs.
 
 `dist` and `tmp/` are ignored by Git: they hold the game's data, which is
 Cavedog's.
@@ -102,10 +103,33 @@ and maps, and more skirmishes. That takes about an hour and a half, and `DATA`
 grows to about 600 MB. `OA_EXPANSIONS=cc`, `bt` or `none` converts only
 those, or the full game alone.
 
-Each push to `main` also builds `ANNIHILA.TOS` on GitHub and puts it on the
+## Total NihiliST
+
+Total NihiliST, the engine for the Atari ST, is built from the same source
+and the same demo:
+
+```
+./build.sh --st
+```
+
+1. The installer is unpacked as for the TT, the first time only.
+2. The demo's data is converted for the ST (`tools/convert.py --st`, about
+   half a minute) into `dist/st/DATA`, at half the TT's scale, with
+   pictures of the converted art in `build/previews-st`.
+3. `NIHILIST.TOS` is compiled for the 68000 (`make TARGET=st`) into
+   `dist/st`, beside `DATA`, its objects and STDL's archive in `build/st`.
+
+Copy `NIHILIST.TOS` and the `DATA` folder in `dist/st` (about 4 MB) to a
+folder on the ST's hard disk and run `NIHILIST.TOS` from it. See
+[Total NihiliST](st.md) for what it needs.
+
+## The latest release
+
+Each push to `main` also builds `ANNIHILA.TOS` and `NIHILIST.TOS` on GitHub
+and puts them on the
 [latest release](https://github.com/neilrackett/ataritt-annihilattion/releases/tag/latest)
-(`.github/workflows/release.yml`). That is the program alone: the data it
-plays is still converted on your own computer.
+(`.github/workflows/release.yml`). They are the programs alone: the data
+they play is still converted on your own computer.
 
 ## STDL
 
@@ -116,8 +140,10 @@ Its fills, spans, points and copies draw the interface and the terrain and
 move the battlefield to the screen, and its sprite shapes the tints and the
 nanolathe frames. The units' sprites and the text are the engine's own
 routines, which on a 68030 STDL's, made for the 68000, would not beat.
-`src/tt.c` is the game's side of it (`tt.h`), and `src/gfx.c` draws through
-STDL's surfaces over each buffer.
+`src/tt.c` is the game's side of it (`sys.h`), and `src/gfx.c` draws through
+STDL's surfaces over each buffer. On the ST, `src/st.c` sets ST low
+resolution through STDL instead, which also switches a Mega STE to 16 MHz
+with its cache, and plays a plain ST's effects on its sound chip.
 
 The engine ran without STDL before this. On every test script that runs
 `fast` from its start, the two leave every unit in the same place and take
@@ -130,17 +156,20 @@ of the units' sprites' cache. This version has not yet run on a real TT.
 ## Or in a browser
 
 The [data converter](https://labs.neilrackett.com/ataritt-annihilattion/)
-does `build.sh`'s first two steps in a web page: drop the installer on it and
-it gives back the converted data, the same files byte for byte, with the
-latest `ANNIHILA.TOS` beside them. It runs the same `tools/*.py` in
-[Pyodide](https://pyodide.org), Python built for the browser, in about two
-minutes, and nothing is uploaded.
+does `build.sh`'s first two steps in a web page: choose AnnihilaTTion or
+Total NihiliST at its top, drop the installer on it and it gives back the
+converted data, the same files byte for byte, with the latest
+`ANNIHILA.TOS` or `NIHILIST.TOS` beside them. It runs the same
+`tools/*.py` in [Pyodide](https://pyodide.org), Python built for the
+browser, in a few minutes, and nothing is uploaded. Its address with `#st`
+opens it on Total NihiliST.
 
 It lives in `web/` (Vite and TypeScript, with pnpm). `pnpm install` then
-`pnpm run dev` serves it locally, without `ANNIHILA.TOS` in its zip, which
+`pnpm run dev` serves it locally, without the program in its zip, which
 only the published page may fetch; `pnpm test` converts the installer in
-`tmp/ta-demo` through Pyodide in Node and checks the result against `dist/DATA`,
-skipping that when either is missing. Each push to `main` that changes
+`tmp/ta-demo` through Pyodide in Node for each program and checks the
+result against `dist/DATA` and `dist/st/DATA`, skipping a program when
+either is missing. Each push to `main` that changes
 `web/` or the converter publishes it to the `gh-pages` branch
 (`.github/workflows/pages.yml`), which GitHub Pages serves.
 
@@ -149,19 +178,23 @@ skipping that when either is missing. Each push to `main` that changes
 | Command | What it does |
 | --- | --- |
 | `stcmd make` | compiles `dist/ANNIHILA.TOS`, and STDL's archive when it is out of date |
-| `stcmd make clean` | removes `build`, `dist/ANNIHILA.TOS` and STDL's archive |
+| `stcmd make TARGET=st` | compiles `dist/st/NIHILIST.TOS` the same way |
+| `stcmd make clean` | removes `build/tt`, `build/st` and the two programs |
 | `make play` | builds with `build.sh`, then plays it in a Hatari window as the TT |
 | `make test TEST=tests/win2.txt` | builds, then runs one test script headless ([testing](testing.md)) |
 
 `make play` and `make test` run on the computer itself, not through `stcmd`,
 as Hatari does; `MACHINE=falcon` runs either as a [Falcon](falcon.md), and
 `MONITOR=rgb` or `MONITOR=tv` puts that Falcon on an RGB monitor or a TV.
+`TARGET=st` builds Total NihiliST with `build.sh --st` and runs it as a
+Mega STE, or `MACHINE=ste` or `st` as those.
 Hatari needs a TOS image in `tmp/tos`, which Git ignores:
 
 | Machine | Image | Where from |
 | --- | --- | --- |
 | TT | `TOS 3.06 - UK.img` | Atari's TOS 3.06, read from your own TT's ROMs |
 | Falcon | `EmuTOS 1.4 - UK - 512K.img` | `etos512uk.img` from [EmuTOS](https://emutos.sourceforge.io)'s 512K release, renamed |
+| Mega STE, STE, ST | `tos206uk.img` | Atari's TOS 2.06, read from your own machine's ROMs |
 
 `TOS` names any other image instead. Without TOS 3.06, the EmuTOS image runs
 the TT too: `TOS="$PWD/tmp/tos/EmuTOS 1.4 - UK - 512K.img" make test`.

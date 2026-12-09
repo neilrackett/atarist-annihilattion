@@ -6,18 +6,23 @@ the free demo's, or the full game's from its CDs, with its two expansions'
 from theirs when they are there. They all convert to the same files, so one
 program plays them all.
 
+The same source and converter make Total NihiliST, the engine for the
+Atari ST, which plays the demo at half the TT's scale: what differs is in
+[Total NihiliST](st.md). This page describes the TT's.
+
 ## The converter
 
 `tools/convert.py` reads the game's own formats (`tools/ta.py`: TDF, FBI,
 OTA and GUI text, GAF pictures, 3DO models, TNT maps) and writes, into the
-`DATA` folder beside `ANNIHILA.TOS`, all big-endian for the 68030:
+`DATA` folder beside `ANNIHILA.TOS`, all big-endian for the 68030 (with
+`--st`, the ST's, beside `NIHILIST.TOS`):
 
 | File | What it holds |
 | --- | --- |
 | `GAME.DAT` | the campaigns, each with the game it comes from, their missions in order (a skirmish's maps as the last), and the music's tracks |
 | `UNITS.DAT` | the weapon and unit tables, and each unit's wreck |
 | `COMMON.DAT` | the font and the fog's edges |
-| `SOUNDS.DAT` | the sound effects, signed 8-bit |
+| `SOUNDS.DAT` | the sound effects, signed 8-bit, each with the kind of effect a plain ST's sound chip plays in its place |
 | `WORLD1.DAT` ... | a world's palette, explosions, cursors and titles, and how the game palette's colours look in it |
 | `WORLD1.SPR` ... | every unit's sprites, wreck and build picture in a world's colours |
 | `PANEL1A.DAT`, `PANEL1C.DAT` ... | the panels round the battlefield and the order buttons, Arm's and Core's, in a world's colours |
@@ -71,7 +76,11 @@ stretches. Without ffmpeg the films are left out.
 
 | Path | What it holds |
 | --- | --- |
-| `src/tt.c`, `src/tt.h` | the machine through STDL (`extern/stdl`): its 640x480 screen and three pages, the keyboard and mouse as its events, DMA sound looping the mixer's ring, memory and the CPU check; and the films' mode, which it sets itself |
+| `src/target.h` | which machine the program is built for: the TT, or the ST with `TARGET_ST` |
+| `src/sys.h` | the machine as the game uses it: the screen and its pages, the keyboard and mouse, memory, DMA sound |
+| `src/sys.c`, `src/sys_stdl.h` | what both machines share, through STDL (`extern/stdl`): the three pages and their flips, the colours, the keyboard and mouse as its events, DMA sound looping the mixer's ring |
+| `src/tt.c` | the TT's: the checks for a TT or a Falcon and its 68030, the 640x480 screen, the caches, ST-RAM and TT-RAM; and the films' mode, which it sets itself |
+| `src/st.c` | the ST's: the memory check, the 320x200 screen, ST-RAM and the ST's own font |
 | `src/gfx.c`, `src/gfx.h` | drawing through STDL's surfaces over each buffer: fills, lines, copies, the terrain, tints and the nanolathe frame; and the units' masked sprites and the text with the engine's own routines |
 | `src/data.c`, `src/data.h` | loading the converted data; its layouts match `tools/convert.py` |
 | `src/sprites.c`, `src/sprites.h` | the units' sprites and build pictures, read from the world's file as they are needed |
@@ -139,12 +148,12 @@ busier ones.
 
 | Path | What it holds |
 | --- | --- |
-| `build.sh` | unpacks, converts and compiles, the demo or (`--full`) the full game ([building](building.md)) |
-| `Makefile` | compiles `ANNIHILA.TOS` from `src/`; `make play` and `make test` |
+| `build.sh` | unpacks, converts and compiles, the demo, (`--full`) the full game or (`--st`) the demo for the ST ([building](building.md)) |
+| `Makefile` | compiles `ANNIHILA.TOS` from `src/`, or with `TARGET=st` `NIHILIST.TOS`; `make play` and `make test` |
 | `tools/pe_resource.py`, `tools/hpi_extract.py` | taking the game data archive out of the demo's installer and unpacking it |
 | `tools/cd_extract.py` | unpacking the full game's CDs |
 | `tools/test_hatari.sh`, `tools/test_missions.sh`, `tools/raw2png.py`, `tools/profsum.py` | headless test runs in Hatari, of one script or a script on each of the full game's missions, their screenshots, and profiles |
 | `tools/play_hatari.sh` | playing the build in a Hatari window |
-| `tools/hatari_tt.sh` | the Hatari settings for the TT, and the Falcon, that both use |
-| `tests/` | test scripts for `tools/test_hatari.sh`, and in `tests/full/` for `tools/test_missions.sh` ([testing](testing.md)) |
-| `web/` | the demo's data converter in a web page, running `tools/*.py` in Pyodide ([building](building.md#or-in-a-browser)) |
+| `tools/hatari.sh` | the Hatari settings for each machine, the TT, the Falcon and the STs, that both use |
+| `tests/` | test scripts for `tools/test_hatari.sh`, the ST's own in `tests/st/`, and in `tests/full/` for `tools/test_missions.sh` ([testing](testing.md)) |
+| `web/` | the demo's data converter in a web page, for either program, running `tools/*.py` in Pyodide ([building](building.md#or-in-a-browser)) |

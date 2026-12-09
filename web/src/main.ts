@@ -3,22 +3,34 @@
 
 import './main.css';
 import { checkInstaller, type OutFile } from './core/convert';
-import { PROGRAM, fetchProgram } from './core/program';
-import { DATA, FOLDER, buildZip } from './core/zip';
+import { fetchProgram } from './core/program';
+import { TARGETS, isTargetId, programUrl, type Target, type TargetId } from './core/target';
+import { DATA, buildZip } from './core/zip';
 import type { ConvertRequest, ConvertResponse } from './worker';
 
 type StepState = 'waiting' | 'working' | 'done' | 'failed';
 type StepId = 'check' | 'loading' | 'unpacking' | 'converting' | 'program';
 
-const STEPS: { id: StepId; label: string }[] = [
-	{ id: 'check', label: "The demo's installer" },
-	{ id: 'loading', label: 'Python, numpy and Pillow' },
-	{ id: 'unpacking', label: "Unpacking the demo's data" },
-	{ id: 'converting', label: 'Converting it for the TT' },
-	{ id: 'program', label: `${PROGRAM}, the program` },
-];
+const STEP_IDS: StepId[] = ['check', 'loading', 'unpacking', 'converting', 'program'];
 
-const SITE = '<a href="https://neilrackett.com/atarist/ataritt-annihilattion" target="_blank">neilrackett.com</a>';
+function stepLabel(id: StepId): string {
+	return {
+		check: "The demo's installer",
+		loading: 'Python, numpy and Pillow',
+		unpacking: "Unpacking the demo's data",
+		converting: `Converting it for the ${target.machine}`,
+		program: `${target.program}, the program`,
+	}[id];
+}
+
+function site(): string {
+	return `<a href="${target.site}" target="_blank">neilrackett.com</a>`;
+}
+
+// the program the data is converted for: the page's address says (#tt or
+// #st), else the last one chosen in this browser, else the TT's
+const TARGET_KEY = 'annihilattion-target';
+let target: Target = TARGETS[firstTarget()];
 
 let installer: { name: string; data: ArrayBuffer } | null = null;
 let state: Record<StepId, StepState> = blank();
@@ -42,6 +54,7 @@ const convertButton = el<HTMLButtonElement>('convert');
 const saveButton = el<HTMLButtonElement>('save');
 const resetButton = el<HTMLButtonElement>('reset');
 const themeButton = el<HTMLButtonElement>('theme');
+const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
 
 function blank(): Record<StepId, StepState> {
 	return { check: 'waiting', loading: 'waiting', unpacking: 'waiting', converting: 'waiting', program: 'waiting' };
@@ -89,6 +102,73 @@ function applyTheme(next: Theme): void {
 	} catch {
 		// Nothing to do: the page still looks right for this visit.
 	}
+}
+
+// --- the program ------------------------------------------------------
+
+/** The program the address names after its #, if it names one. */
+function hashTarget(): TargetId | null {
+	const hash = location.hash.slice(1);
+	return isTargetId(hash) ? hash : null;
+}
+
+function firstTarget(): TargetId {
+	const named = hashTarget();
+	if (named) {
+		return named;
+	}
+	try {
+		const stored = localStorage.getItem(TARGET_KEY);
+		return isTargetId(stored) ? stored : 'tt';
+	} catch {
+		return 'tt';
+	}
+}
+
+/**
+ * Shows the page for a program. Its converted files, if any, were the
+ * other program's, so they go; the installer stays, to convert again for
+ * this one at a click.
+ */
+function chooseTarget(id: TargetId): void {
+	if (worker) {
+		return;
+	}
+	const changed = id !== target.id;
+	target = TARGETS[id];
+	for (const node of document.querySelectorAll<HTMLElement>('[data-t]')) {
+		const key = node.dataset.t;
+		if (key === 'site') {
+			(node as HTMLAnchorElement).href = target.site;
+		} else if (key === 'a-folder') {
+			node.textContent = /^[AEIOU]/.test(target.folder) ? 'an' : 'a';
+		} else if (key === 'name' || key === 'machine' || key === 'machines' || key === 'folder' ||
+			key === 'program' || key === 'takes') {
+			node.textContent = target[key];
+		}
+	}
+	for (const tab of tabs) {
+		tab.setAttribute('aria-selected', String(tab.dataset.target === id));
+	}
+	document.title = `${target.name} | Total Annihilation demo data converter for the Atari ${target.machine}`;
+	el<HTMLLinkElement>('icon').href = target.favicon;
+	history.replaceState(null, '', `#${id}`);
+	try {
+		localStorage.setItem(TARGET_KEY, id);
+	} catch {
+		// Nothing to do: the address remembers it for this visit.
+	}
+	if (changed) {
+		run++;
+		const check = state.check;
+		const checked = detail.check;
+		state = blank();
+		state.check = check;
+		detail = checked ? { check: checked } : {};
+		files = null;
+		program = null;
+	}
+	render();
 }
 
 // --- the installer ---------------------------------------------------
@@ -145,7 +225,7 @@ function convert(): void {
 		} else if (response.type === 'done') {
 			state[current] = 'done';
 			files = response.files;
-			detail[current] = `${files.length} files for the TT`;
+			detail[current] = `${files.length} files for the ${target.machine}`;
 			finish();
 		} else {
 			state[current] = 'failed';
@@ -163,7 +243,7 @@ function convert(): void {
 	started = Date.now();
 	ticker = window.setInterval(render, 1000);
 	programFetched = getProgram(run);
-	const request: ConvertRequest = { installer: data };
+	const request: ConvertRequest = { installer: data, target: target.id };
 	worker.postMessage(request, [data]);
 	render();
 }
@@ -175,7 +255,7 @@ function convert(): void {
 async function getProgram(mine: number): Promise<void> {
 	state.program = 'working';
 	render();
-	const bytes = await fetchProgram();
+	const bytes = await fetchProgram(programUrl(target));
 	if (mine !== run) {
 		return;
 	}
@@ -183,7 +263,7 @@ async function getProgram(mine: number): Promise<void> {
 	state.program = bytes ? 'done' : 'failed';
 	detail.program = bytes
 		? `from neilrackett.com &middot; ${Math.round(bytes.length / 1024)}KB`
-		: `couldn't be fetched: download it from ${SITE}`;
+		: `couldn't be fetched: download it from ${site()}`;
 	render();
 }
 
@@ -201,11 +281,11 @@ function download(): void {
 	if (!files) {
 		return;
 	}
-	const zip = buildZip(files, program);
+	const zip = buildZip(files, program, target);
 	const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
 	const a = document.createElement('a');
 	a.href = url;
-	a.download = 'ANNIHILA-DATA.zip';
+	a.download = `${target.folder}-DATA.zip`;
 	a.click();
 	URL.revokeObjectURL(url);
 }
@@ -235,17 +315,18 @@ async function saveToFolder(): Promise<void> {
 		for (const file of files) {
 			await write(data, file.name, file.bytes);
 		}
+		const { program: name, machine } = target;
 		if (program) {
-			await write(picked, PROGRAM, program);
+			await write(picked, name, program);
 			messages.innerHTML =
 				`<p><strong>${files.length} files written to a <code>${DATA}</code> folder in the folder you ` +
-				`chose, and <code>${PROGRAM}</code> beside it.</strong></p>` +
-				`<p>Copy the folder to your TT's hard disk and run <code>${PROGRAM}</code>.</p>`;
+				`chose, and <code>${name}</code> beside it.</strong></p>` +
+				`<p>Copy the folder to your ${machine}'s hard disk and run <code>${name}</code>.</p>`;
 		} else {
 			messages.innerHTML =
 				`<p><strong>${files.length} files written to a <code>${DATA}</code> folder in the folder you chose.</strong></p>` +
-				`<p>Put <code>${PROGRAM}</code>, from ${SITE}, in the folder you chose, beside <code>${DATA}</code>, ` +
-				`copy it to your TT's hard disk and run <code>${PROGRAM}</code>.</p>`;
+				`<p>Put <code>${name}</code>, from ${site()}, in the folder you chose, beside <code>${DATA}</code>, ` +
+				`copy it to your ${machine}'s hard disk and run <code>${name}</code>.</p>`;
 		}
 	} catch (e) {
 		const err = e as Error;
@@ -276,7 +357,9 @@ function escapeHtml(s: string): string {
 }
 
 function render(): void {
-	stepList.innerHTML = STEPS.map(({ id, label }, i) => {
+	const { program: name, folder, machine } = target;
+	stepList.innerHTML = STEP_IDS.map((id, i) => {
+		const label = stepLabel(id);
 		// a step at work shows the time since the conversion began
 		let shown = LABEL[state[id]];
 		if (state[id] === 'working' && id !== 'check') {
@@ -292,31 +375,35 @@ function render(): void {
 	}).join('');
 
 	const busy = worker !== null;
-	// only to try again, after a conversion stopped
+	const failed = STEP_IDS.some((id) => id !== 'program' && state[id] === 'failed');
+	// to try again after a conversion stopped, or for the other machine
 	convertButton.hidden = !installer || busy || files !== null;
+	convertButton.textContent = failed ? 'Convert again' : `Convert for the ${machine}`;
+	for (const tab of tabs) {
+		tab.disabled = busy;
+	}
 	saveButton.hidden = files === null || !('showDirectoryPicker' in window);
 	resetButton.hidden = busy || (state.check === 'waiting' && !files);
 	dropZone.classList.toggle('disabled', busy);
 
-	const failed = STEPS.some(({ id }) => id !== 'program' && state[id] === 'failed');
 	if (files && state.program === 'working') {
-		messages.innerHTML = `<p>Converted. The zip downloads when <code>${PROGRAM}</code> has come.</p>`;
+		messages.innerHTML = `<p>Converted. The zip downloads when <code>${name}</code> has come.</p>`;
 	} else if (files) {
 		const all = files.map((f) => f.bytes).concat(program ? [program] : []);
 		const kb = Math.round(all.reduce((n, b) => n + b.length, 0) / 1024);
 		messages.innerHTML =
-			`<p><strong>${all.length} files, ${kb.toLocaleString()}KB, in ${FOLDER}-DATA.zip.</strong></p>` +
+			`<p><strong>${all.length} files, ${kb.toLocaleString()}KB, in ${folder}-DATA.zip.</strong></p>` +
 			(program
-				? `<p>Unzip it, copy the <code>${FOLDER}</code> folder to your TT's hard disk and run ` +
-					`<code>${PROGRAM}</code>.</p>`
-				: `<p>Unzip it, put <code>${PROGRAM}</code>, from ${SITE}, in the <code>${FOLDER}</code> folder, ` +
-					`beside <code>${DATA}</code>, copy the folder to your TT's hard disk and run ` +
-					`<code>${PROGRAM}</code>.</p>`) +
+				? `<p>Unzip it, copy the <code>${folder}</code> folder to your ${machine}'s hard disk and run ` +
+					`<code>${name}</code>.</p>`
+				: `<p>Unzip it, put <code>${name}</code>, from ${site()}, in the <code>${folder}</code> folder, ` +
+					`beside <code>${DATA}</code>, copy the folder to your ${machine}'s hard disk and run ` +
+					`<code>${name}</code>.</p>`) +
 			'<p><button type="button" id="again" class="link">Download the zip again</button></p>';
 		el<HTMLButtonElement>('again').addEventListener('click', download);
 	} else if (busy) {
 		messages.innerHTML =
-			'<p>Keep this tab open while it works: the conversion takes a few minutes, and the zip ' +
+			`<p>Keep this tab open while it works: the conversion takes ${target.takes}, and the zip ` +
 			'downloads when it is done.</p>';
 	} else if (failed && state.check !== 'failed') {
 		messages.innerHTML =
@@ -362,9 +449,23 @@ el<HTMLButtonElement>('choose').addEventListener('click', (e) => {
 convertButton.addEventListener('click', convert);
 saveButton.addEventListener('click', () => void saveToFolder());
 resetButton.addEventListener('click', reset);
+for (const tab of tabs) {
+	tab.addEventListener('click', () => {
+		const id = tab.dataset.target;
+		if (isTargetId(id)) {
+			chooseTarget(id);
+		}
+	});
+}
+window.addEventListener('hashchange', () => {
+	const named = hashTarget();
+	if (named) {
+		chooseTarget(named);
+	}
+});
 themeButton.addEventListener('click', () => {
 	applyTheme(THEME_CYCLE[(THEME_CYCLE.indexOf(theme) + 1) % THEME_CYCLE.length]);
 });
 
 applyTheme(theme);
-render();
+chooseTarget(target.id);

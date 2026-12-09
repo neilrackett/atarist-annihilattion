@@ -11,11 +11,14 @@
 #define GAME_H
 
 #include <stdint.h>
+#include "target.h"
 
-#define VIEW_X 128
-#define VIEW_Y 32
-#define VIEW_W 512
-#define VIEW_H 416
+/* The battlefield's view on screen: the side panel left of it, the bars
+ * above and below. The ST's is the TT's halved, cut to fit 200 rows. */
+#define VIEW_X TT_ST(128, 64)
+#define VIEW_Y TT_ST(32, 16)
+#define VIEW_W TT_ST(512, 256)
+#define VIEW_H TT_ST(416, 168)
 
 #define GAME_FAILED (-2) /* game_run(): the mission could not start (game_error()) */
 
@@ -53,8 +56,8 @@ void test_key(uint16_t key);
 
 /// Centres the view on a battlefield point, as far as the map's edges allow.
 ///
-/// @param x the point's x, pixels
-/// @param z the point's z, pixels
+/// @param x the point's x, in TA's pixels (the simulation's)
+/// @param z the point's z, in TA's pixels
 void game_camera(int x, int z);
 
 /// Makes the pointer scroll the view after the Commander from the screen's
@@ -111,6 +114,7 @@ void test_log(const char* fmt, ...);
 
 extern int32_t game_frames;
 extern uint32_t game_draw_hz, game_sim_hz; /* 200 Hz ticks spent drawing and simulating */
+extern uint32_t game_worst_draw_hz, game_worst_sim_hz; /* the most a frame drew, and a tick took, from the fifth frame */
 /* 200 Hz ticks spent in each stage of drawing: background, battlefield,
  * minimap, side panel, bars, composite, units */
 extern uint32_t stage_hz[7];

@@ -1,16 +1,15 @@
 // Copyright (C) 2026 Neil Rackett
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The download: the converted files in an ANNIHILA folder's DATA folder,
-// and ANNIHILA.TOS beside it when the page could fetch it.
+// The download: the converted files in the program's folder's DATA folder
+// (ANNIHILA or NIHILIST), and the program beside it when the page could
+// fetch it.
 
 import { zipSync, type Zippable } from 'fflate';
 import type { OutFile } from './convert';
-import { PROGRAM } from './program';
+import { TARGETS, type Target } from './target';
 
-export const FOLDER = 'ANNIHILA';
-
-/** The folder beside ANNIHILA.TOS that the program reads its data from. */
+/** The folder beside the program that it reads its data from. */
 export const DATA = 'DATA';
 
 /**
@@ -18,13 +17,13 @@ export const DATA = 'DATA';
  * such as Windows' own refuses some of what fflate deflates, and most of
  * this data would not shrink much anyway.
  */
-export function buildZip(files: OutFile[], program: Uint8Array | null = null): Uint8Array {
+export function buildZip(files: OutFile[], program: Uint8Array | null = null, target: Target = TARGETS.tt): Uint8Array {
 	const entries: Zippable = {};
 	if (program) {
-		entries[`${FOLDER}/${PROGRAM}`] = program;
+		entries[`${target.folder}/${target.program}`] = program;
 	}
 	for (const file of files) {
-		entries[`${FOLDER}/${DATA}/${file.name}`] = file.bytes;
+		entries[`${target.folder}/${DATA}/${file.name}`] = file.bytes;
 	}
 	return zipSync(entries, { level: 0 });
 }

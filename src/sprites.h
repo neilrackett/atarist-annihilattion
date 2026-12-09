@@ -6,9 +6,9 @@
 /*
  * The units' sprites, wrecks and build pictures, read from the world's
  * WORLDn.SPR as they are needed. The full game has too many unit types to
- * hold all of them, so they share one block of memory: when it is full,
- * the types seen longest ago that no unit or wreck on the battlefield needs
- * make room.
+ * hold all of them, and an ST too little memory for the demo's, so they
+ * share one block of memory: when it is full, the types seen longest ago
+ * that no unit or wreck on the battlefield needs make room.
  */
 #ifndef SPRITES_H
 #define SPRITES_H
@@ -52,7 +52,8 @@ const int16_t* unit_wreck(int type);
 /// Finds a unit type's build picture, reading it when needed.
 ///
 /// @param type the unit type
-/// @return 64x64 planar, or null when it cannot be read
+/// @return PIC pixels square (data.h) in four planes, or null when it
+/// cannot be read
 const uint16_t* unit_pic(int type);
 
 /// Tells how much of the block is in use, for tests.

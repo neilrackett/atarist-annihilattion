@@ -6,7 +6,7 @@
 /*
  * The units' sprites, read as they are needed (see sprites.h).
  *
- * WORLDn.SPR holds, for each unit type, its build picture (64x64 planar)
+ * WORLDn.SPR holds, for each unit type, its build picture (PIC_BYTES)
  * and a blob: a table of the offsets of its sprites, one a direction and
  * then its wreck's (0 for none), and the sprites. They are read into one
  * block of memory, shared out by a first-fit list of free runs: TOS keeps
@@ -19,7 +19,7 @@
 #include "sprites.h"
 #include "gfx.h"
 #include "sim.h"
-#include "tt.h"
+#include "sys.h"
 
 typedef struct Free {
     int32_t size; /* the run's bytes, this header's 4 too */
@@ -86,8 +86,8 @@ void spr_close(void) {
         (void)Fclose((short)fh);
     fh = -1;
     gfx_forget_sprites();
-    tt_free(arena);
-    tt_free(spr_index);
+    sys_free(arena);
+    sys_free(spr_index);
     arena = 0;
     spr_index = 0;
     free_list = 0;
@@ -107,8 +107,8 @@ int spr_open(int n, int32_t bytes) {
         return 0;
     }
     ntypes = rd16(head + 4);
-    spr_index = tt_alloc_any(ntypes * 12L);
-    arena = tt_alloc_any(bytes);
+    spr_index = sys_alloc_any(ntypes * 12L);
+    arena = sys_alloc_any(bytes);
     if (!spr_index || !arena || Fread((short)fh, ntypes * 12L, spr_index) != ntypes * 12L) {
         spr_close();
         return 0;
@@ -235,9 +235,9 @@ const uint16_t* unit_pic(int type) {
         if (fh < 0 || type >= ntypes)
             return 0;
         ix = spr_index + type * 3;
-        if (!ix[0] || !(p = take(2048)))
+        if (!ix[0] || !(p = take(PIC_BYTES)))
             return 0;
-        if (!read_at(ix[0], 2048, p)) {
+        if (!read_at(ix[0], PIC_BYTES, p)) {
             arena_free(p);
             return 0;
         }

@@ -8,11 +8,13 @@
 
 import type { loadPyodide as LoadPyodide } from 'pyodide';
 import { PYODIDE_URL, SCRIPTS, convert, type OutFile, type Stage } from './core/convert';
+import { TARGETS, type TargetId } from './core/target';
 
 declare const self: DedicatedWorkerGlobalScope;
 
 export interface ConvertRequest {
 	installer: ArrayBuffer;
+	target: TargetId;
 }
 
 export type ConvertResponse =
@@ -52,6 +54,7 @@ self.onmessage = async (event: MessageEvent<ConvertRequest>) => {
 			new Uint8Array(event.data.installer),
 			(stage) => post({ type: 'stage', stage }),
 			(line) => post({ type: 'log', line }),
+			TARGETS[event.data.target],
 		);
 		post({ type: 'done', files }, files.map((f) => f.bytes.buffer as ArrayBuffer));
 	} catch (e) {

@@ -4,14 +4,15 @@
  */
 
 /*
- * Drawing on 640x480 in 16 colours (see gfx.h): through STDL's surfaces
+ * Drawing in 16 colours (see gfx.h): through STDL's surfaces
  * over each buffer, and the units' sprites and the text with the engine's
  * own routines.
  */
 #include <stdlib.h>
 #include <stdl/stdl.h>
 #include "gfx.h"
-#include "tt.h"
+#include "sim.h" /* mul16() */
+#include "sys.h"
 
 static int cx0, cy0, cx1, cy1; /* clip rectangle, inclusive */
 static int cg0, cg1;           /* clip groups, inclusive */
@@ -119,15 +120,16 @@ static STDL_Surface* whole(uint8_t* p) {
 
 /* ------------------------------------------------------------ sprites */
 
-/* The units' sprites, with the engine's own routine: on a 68030 two words
- * read as a long and shifted, where STDL's unshifted sprites take the
- * 68000's shift chain. Rows hold five runs (mask, planes 0-3) of G + 2
+/* The units' sprites, with the engine's own routine: two words read as a
+ * long and shifted, where STDL's unshifted sprites take the 68000's shift
+ * chain on a 68030. Rows hold five runs (mask, planes 0-3) of G + 2
  * words with a zero at each end; a long read at word g holds source groups
  * g-1 and g, and shifted right by x & 15 its low word is screen group
  * gx + g. */
 void gfx_sprite(uint8_t* scr, const int16_t* spr, int x, int y) {
     int G = spr[0], H = spr[1], r0 = 0, r1, s, gx, ga, gb, r, run, stride;
     const uint16_t* src = (const uint16_t*)(spr + 4);
+    uint8_t* row;
     if (G <= 0)
         return;
     x -= spr[2];
@@ -147,9 +149,11 @@ void gfx_sprite(uint8_t* scr, const int16_t* spr, int x, int y) {
         gb = cg1 - gx;
     run = G + 2;
     stride = whole(scr)->stride;
-    src += r0 * run * 5;
-    for (r = r0; r < r1; r++, src += run * 5) {
-        uint16_t* d = (uint16_t*)(scr + (y + r) * stride) + (gx + ga) * 4;
+    src += mul16(r0, run * 5);
+    /* the first row's place found once, then stepped */
+    row = scr + mul16(y + r0, stride) + (gx + ga) * 8;
+    for (r = r0; r < r1; r++, src += run * 5, row += stride) {
+        uint16_t* d = (uint16_t*)row;
         const uint16_t* m = src + ga;
         int g;
         for (g = ga; g <= gb; g++, m++, d += 4) {
@@ -225,12 +229,6 @@ void gfx_fill(uint8_t* scr, int x0, int y0, int x1, int y1, int colour) {
     r.w = (uint16_t)(x1 - x0 + 1);
     r.h = (uint16_t)(y1 - y0 + 1);
     STDL_FillRect(whole(scr), &r, (uint8_t)colour);
-}
-
-void gfx_pixel(uint8_t* scr, int x, int y, int colour) {
-    if (x < cx0 || x > cx1 || y < cy0 || y > cy1)
-        return;
-    STDL_PutPixel(whole(scr), x, y, (uint8_t)colour);
 }
 
 /* Bresenham's line as the game always drew it, the pixels inside the clip
@@ -537,7 +535,7 @@ static void draw_glyph(uint8_t* scr, int stride, const int8_t* g, int x, int y, 
     uint8_t* row;
     if (r >= r1 || !(c0 | c1))
         return;
-    row = scr + (top + r) * stride;
+    row = scr + mul16(top + r, stride);
     for (; r < r1; r++, rows += 4, row += stride) {
         /* the row across two groups: gx in the high word, gx + 1 in the low */
         uint32_t l = (uint32_t)(rows[0] << 8 | rows[1]) << s;
@@ -643,6 +641,7 @@ int gfx_text_box(uint8_t* scr, int x, int y, int w, const char* s, int colour) {
 
 /* ------------------------------------------------------------ terrain */
 
+#if TARGET_TT
 /* The tiles as surfaces of TILES_PER tiles each, 32 pixels wide and a tile
  * every 32 rows, over the mission's block (STDL takes surfaces of at most
  * 4096 rows), and a list of copies for each */
@@ -653,8 +652,16 @@ int gfx_text_box(uint8_t* scr, int x, int y, int w, const char* s, int colour) {
 static STDL_Surface* tile_surf[TILE_SURFS];
 static STDL_RectAt tile_list[TILE_SURFS][TILE_LIST];
 static int tile_n[TILE_SURFS];
+#else
+/* The mission's tiles as an STDL tileset over its block: 16x16 tiles, a
+ * row of four plane words each row, TILE_BYTES a tile. A tile through
+ * STDL_BlitTile() costs about half what a copy in an STDL_BlitRects() list
+ * did, whose set-up for each copy was more than a tile's 128 bytes. */
+static STDL_Tileset tileset = {TILE, TILE, 0, 1, 0, 4, TILE_BYTES / 2, 0};
+#endif
 
 void gfx_tileset(const uint8_t* tiles, int ntiles) {
+#if TARGET_TT
     int k;
     for (k = 0; k < TILE_SURFS; k++) {
         int n = ntiles - k * TILES_PER;
@@ -665,20 +672,28 @@ void gfx_tileset(const uint8_t* tiles, int ntiles) {
             n = TILES_PER;
         if (n > 0)
             tile_surf[k] =
-                STDL_CreateSurfaceFrom((void*)(tiles + (uint32_t)k * TILES_PER * 512), 32, n * 32, 16, 0, 0);
+                STDL_CreateSurfaceFrom((void*)(tiles + (uint32_t)k * TILES_PER * TILE_BYTES), 32, n * 32, 16, 0, 0);
     }
+#else
+    tileset.ntiles = (uint16_t)ntiles;
+    tileset.data = (uint16_t*)tiles;
+#endif
 }
 
+#if TARGET_TT
 static void tile_flush(STDL_Surface* dst, int k) {
     if (tile_n[k] && tile_surf[k])
         STDL_BlitRects(tile_surf[k], tile_list[k], tile_n[k], dst);
     tile_n[k] = 0;
 }
+#endif
 
-/* Each tile's rows the area takes, as a copy from its tile surface: whole
- * tiles, or a half where the area starts or ends on a tile's second group */
+/* The tiles the area takes: on a TT each tile's rows, as a copy from its
+ * tile surface, whole tiles or a half where the area starts or ends on a
+ * tile's second group; on an ST whole tiles, cut to the area by the clip */
 void gfx_terrain(uint8_t* scr, const uint16_t* tilemap, int tw, int camx, int camy, int vx, int vy, int vw, int vh) {
     STDL_Surface* dst = whole(scr);
+#if TARGET_TT
     int wy = camy, y = vy, end = camy + vh, k;
     while (wy < end) {
         int rows = 32 - (wy & 31), g = camx >> 4, gend = (camx + vw) >> 4, x = vx;
@@ -706,11 +721,31 @@ void gfx_terrain(uint8_t* scr, const uint16_t* tilemap, int tw, int camx, int ca
         wy += rows;
         y += rows;
     }
+#else
+    STDL_Rect r;
+    int wy = camy & ~(TILE - 1), y = vy - (camy & (TILE - 1)), g0 = camx >> 4, gend = (camx + vw) >> 4;
+    r.x = (int16_t)vx;
+    r.y = (int16_t)vy;
+    r.w = (uint16_t)vw;
+    r.h = (uint16_t)vh;
+    STDL_SetClipRect(dst, &r);
+    for (; wy < camy + vh; wy += TILE, y += TILE) {
+        const uint16_t* tm = tilemap + mul16(wy >> 4, tw);
+        int g, x = vx;
+        for (g = g0; g < gend; g++, x += TILE)
+            STDL_BlitTile(&tileset, tm[g], dst, x, y);
+    }
+    STDL_SetClipRect(dst, NULL);
+#endif
 }
 
 void gfx_terrain_flush(uint8_t* scr) {
+#if TARGET_TT
     STDL_Surface* dst = whole(scr);
     int k;
     for (k = 0; k < TILE_SURFS; k++)
         tile_flush(dst, k);
+#else
+    (void)scr;
+#endif
 }
