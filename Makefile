@@ -5,11 +5,11 @@
 #
 # Build with the gcc 13 mintelf cross compiler, here through
 # atarist-toolkit-docker:
-#   STCMD_NO_TTY=1 stcmd make                 dist/ANNIHILA.TOS, for the TT
-#   STCMD_NO_TTY=1 stcmd make TARGET=st       dist/st/NIHILIST.TOS, for the ST
+#   STCMD_NO_TTY=1 stcmd make            dist/ANNIHILA/ANNIHILA.TOS, for the TT
+#   STCMD_NO_TTY=1 stcmd make TARGET=st  dist/NIHILIST/NIHILIST.TOS, for the ST
 # Each program sits beside the DATA folder tools/convert.py writes for it
-# (build.sh): dist holds only what the machines need, and the objects go in
-# build/tt and build/st.
+# (build.sh), in a folder of dist to copy to the machine's hard disk as it
+# is; the objects go in build/tt and build/st.
 
 TARGET ?= tt
 CC := m68k-atari-mintelf-gcc
@@ -17,7 +17,7 @@ CC := m68k-atari-mintelf-gcc
 ifeq ($(TARGET),st)
 CPU := -m68000
 DEFS := -DTARGET_ST=1
-PRG := dist/st/NIHILIST.TOS
+PRG := dist/NIHILIST/NIHILIST.TOS
 MACHINE_SRC := src/st.c
 # in Hatari, a Mega STE unless MACHINE says (play and test, below)
 MACHINE ?= megaste
@@ -26,7 +26,7 @@ BUILD_FLAGS := --st
 else ifeq ($(TARGET),tt)
 CPU := -m68020-60 -mtune=68030
 DEFS :=
-PRG := dist/ANNIHILA.TOS
+PRG := dist/ANNIHILA/ANNIHILA.TOS
 MACHINE_SRC := src/tt.c src/film.c
 else
 $(error TARGET is tt or st)
@@ -55,7 +55,7 @@ $(STDL_LIB): $(wildcard $(STDL)/src/*.c $(STDL)/src/*.h $(STDL)/include/stdl/*.h
 	$(MAKE) -C $(STDL) OBJDIR=$(CURDIR)/$(B)/stdl ELFLIB=$(CURDIR)/$(STDL_LIB) ELFFLAGS="$(CPU)" $(CURDIR)/$(STDL_LIB)
 
 clean:
-	rm -rf build/tt build/st dist/ANNIHILA.TOS dist/st/NIHILIST.TOS
+	rm -rf build/tt build/st dist/ANNIHILA/ANNIHILA.TOS dist/NIHILIST/NIHILIST.TOS
 
 # In Hatari, run on the host rather than through stcmd: each builds first
 # with build.sh, which compiles through stcmd itself and brings dist up to

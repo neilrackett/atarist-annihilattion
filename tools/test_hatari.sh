@@ -11,10 +11,10 @@
 # every SHOT*.RAW the script took is also written as PNG.
 #
 # Environment: as hatari.sh, and DATA (the game's folder, whose DATA
-# folder holds the data; default: dist, or dist/st for an ST), PRG (the
-# program, default: the one in that folder, ANNIHILA.TOS or NIHILIST.TOS),
-# FAST (default on), PROF (a profile, from when the mission is loaded
-# until the script ends or says "say profile").
+# folder holds the data; default: dist/ANNIHILA, or dist/NIHILIST for an
+# ST), PRG (the program, default: the one in that folder, ANNIHILA.TOS or
+# NIHILIST.TOS), FAST (default on), PROF (a profile, from when the mission
+# is loaded until the script ends or says "say profile").
 set -u
 NAME=$1; TEST=$2; SECS=${3:-300}
 . "$(dirname "$0")/hatari.sh"

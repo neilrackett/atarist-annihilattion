@@ -47,19 +47,19 @@ game data is read out of the installer.
    `tmp/ta-demo/data` (`tools/pe_resource.py`, `tools/hpi_extract.py`),
    the first time only.
 2. The demo's data is converted for the TT (`tools/convert.py`, about a
-   minute) into `dist/DATA`, with pictures of the converted art in
-   `build/previews`. It is converted again whenever the converter changes.
+   minute) into `dist/ANNIHILA/DATA`, with pictures of the converted art
+   in `build/previews`. It is converted again whenever the converter changes.
 3. `ANNIHILA.TOS` is compiled (`Makefile`, `src/`) through `stcmd` into
-   `dist`, beside `DATA`, its objects in `build/tt`, with STDL's archive
-   built by the same compiler for the 68030 (`build/tt/libstdl-elf.a`).
-   `dist` then holds only what the TT needs.
+   `dist/ANNIHILA`, beside `DATA`, its objects in `build/tt`, with STDL's
+   archive built by the same compiler for the 68030
+   (`build/tt/libstdl-elf.a`). `dist/ANNIHILA` then holds only what the TT
+   needs.
 
 `dist` and `tmp/` are ignored by Git: they hold the game's data, which is
 Cavedog's.
 
-Copy `ANNIHILA.TOS` and the `DATA` folder in `dist` (about 7 MB) to a
-folder on the TT's hard disk, for example `C:\ANNIHILA`, and run
-`ANNIHILA.TOS` from it. It reads its data from `DATA`, and keeps your
+Copy the `ANNIHILA` folder in `dist` (about 7 MB) to the TT's hard disk,
+for example as `C:\ANNIHILA`, and run `ANNIHILA.TOS` in it. It reads its data from `DATA`, and keeps your
 progress there.
 
 ## The full game
@@ -79,15 +79,16 @@ example `tmp/disks/Base Game/DISK1/Total.cue`), or pass their paths:
    which needs the CUE sheet) and its films. Then the expansions' discs,
    if they are there (see below).
 2. The full game's data is converted (`tools/convert.py`, about half an
-   hour) into `dist/full/DATA`, with pictures of the converted art in
-   `build/previews-full`: both campaigns' 50 missions, the 24 multiplayer
-   maps that fit the TT for skirmishes, a palette and the units' sprites for
-   each of its 9 worlds, the music and the films.
-3. `ANNIHILA.TOS` is compiled and copied into `dist/full`, beside `DATA`.
+   hour) into `dist/full/ANNIHILA/DATA`, with pictures of the converted
+   art in `build/previews-full`: both campaigns' 50 missions, the 24
+   multiplayer maps that fit the TT for skirmishes, a palette and the units'
+   sprites for each of its 9 worlds, the music and the films.
+3. `ANNIHILA.TOS` is compiled and copied into `dist/full/ANNIHILA`, beside
+   `DATA`.
 
-Copy `ANNIHILA.TOS` and the `DATA` folder in `dist/full` (about 300 MB) to
-a folder on the TT's hard disk and run `ANNIHILA.TOS` from it. `DATA=dist/full tools/play_hatari.sh`
-plays it in Hatari.
+Copy the `ANNIHILA` folder in `dist/full` (about 300 MB) to the TT's hard
+disk and run `ANNIHILA.TOS` in it.
+`DATA=dist/full/ANNIHILA tools/play_hatari.sh` plays it in Hatari.
 
 ### The expansions
 
@@ -97,7 +98,7 @@ CDs, ISOs or CUE sheets, in folders of `tmp/disks` whose names say
 Expansion/TACC.ISO`). Either or both will do. With them there,
 `./build.sh --full` unpacks each into a folder of its own beside the full
 game's data, `tmp/ta-full/cc` and `tmp/ta-full/bt`, the first time only,
-and converts it with the full game into `dist/full`: The Core
+and converts it with the full game into `dist/full/ANNIHILA`: The Core
 Contingency's two campaigns and Battle Tactics' eight, their units, worlds
 and maps, and more skirmishes. That takes about an hour and a half, and `DATA`
 grows to about 600 MB. `OA_EXPANSIONS=cc`, `bt` or `none` converts only
@@ -114,13 +115,14 @@ and the same demo:
 
 1. The installer is unpacked as for the TT, the first time only.
 2. The demo's data is converted for the ST (`tools/convert.py --st`, about
-   half a minute) into `dist/st/DATA`, at half the TT's scale, with
+   half a minute) into `dist/NIHILIST/DATA`, at half the TT's scale, with
    pictures of the converted art in `build/previews-st`.
 3. `NIHILIST.TOS` is compiled for the 68000 (`make TARGET=st`) into
-   `dist/st`, beside `DATA`, its objects and STDL's archive in `build/st`.
+   `dist/NIHILIST`, beside `DATA`, its objects and STDL's archive in
+   `build/st`.
 
-Copy `NIHILIST.TOS` and the `DATA` folder in `dist/st` (about 4 MB) to a
-folder on the ST's hard disk and run `NIHILIST.TOS` from it. See
+Copy the `NIHILIST` folder in `dist` (about 4 MB) to the ST's hard disk
+and run `NIHILIST.TOS` in it. See
 [Total NihiliST](st.md) for what it needs.
 
 ## The latest release
@@ -168,8 +170,8 @@ It lives in `web/` (Vite and TypeScript, with pnpm). `pnpm install` then
 `pnpm run dev` serves it locally, without the program in its zip, which
 only the published page may fetch; `pnpm test` converts the installer in
 `tmp/ta-demo` through Pyodide in Node for each program and checks the
-result against `dist/DATA` and `dist/st/DATA`, skipping a program when
-either is missing. Each push to `main` that changes
+result against `dist/ANNIHILA/DATA` and `dist/NIHILIST/DATA`, skipping a
+program when either is missing. Each push to `main` that changes
 `web/` or the converter publishes it to the `gh-pages` branch
 (`.github/workflows/pages.yml`), which GitHub Pages serves.
 
@@ -177,8 +179,8 @@ either is missing. Each push to `main` that changes
 
 | Command | What it does |
 | --- | --- |
-| `stcmd make` | compiles `dist/ANNIHILA.TOS`, and STDL's archive when it is out of date |
-| `stcmd make TARGET=st` | compiles `dist/st/NIHILIST.TOS` the same way |
+| `stcmd make` | compiles `dist/ANNIHILA/ANNIHILA.TOS`, and STDL's archive when it is out of date |
+| `stcmd make TARGET=st` | compiles `dist/NIHILIST/NIHILIST.TOS` the same way |
 | `stcmd make clean` | removes `build/tt`, `build/st` and the two programs |
 | `make play` | builds with `build.sh`, then plays it in a Hatari window as the TT |
 | `make test TEST=tests/win2.txt` | builds, then runs one test script headless ([testing](testing.md)) |

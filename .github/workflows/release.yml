@@ -57,9 +57,9 @@ jobs:
           submodules: recursive
 
       - name: Build ANNIHILA.TOS and NIHILIST.TOS
-        # The Makefile's default target, dist/ANNIHILA.TOS for the TT, and
-        # with TARGET=st dist/st/NIHILIST.TOS for the ST; their objects in
-        # build/tt and build/st. Inside the container, so no stcmd.
+        # The Makefile's default target, dist/ANNIHILA/ANNIHILA.TOS for the
+        # TT, and with TARGET=st dist/NIHILIST/NIHILIST.TOS for the ST; their
+        # objects in build/tt and build/st. Inside the container, so no stcmd.
         run: |
           make
           make TARGET=st
@@ -68,8 +68,8 @@ jobs:
         with:
           name: programs
           path: |
-            dist/ANNIHILA.TOS
-            dist/st/NIHILIST.TOS
+            dist/ANNIHILA/ANNIHILA.TOS
+            dist/NIHILIST/NIHILIST.TOS
           if-no-files-found: error
 
   release:

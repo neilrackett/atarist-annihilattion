@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The web converter against build.sh: run in Node, through the same Pyodide
-// the page uses, its files must be byte for byte the ones in ../dist/DATA
-// for the TT and ../dist/st/DATA for the ST. It needs the demo's installer
-// in ../tmp/ta-demo and the data built from it by build.sh (and build.sh
-// --st), and skips a target whose data is missing, as on GitHub's runners
-// both always are: no game data goes near this repository.
+// the page uses, its files must be byte for byte the ones in
+// ../dist/ANNIHILA/DATA for the TT and ../dist/NIHILIST/DATA for the ST, the
+// folders the zip holds them in. It needs the demo's installer in
+// ../tmp/ta-demo and the data built from it by build.sh (and build.sh --st),
+// and skips a target whose data is missing, as on GitHub's runners both
+// always are: no game data goes near this repository.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +18,6 @@ import { TARGETS } from '../src/core/target';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const INSTALLER = join(REPO, 'tmp', 'ta-demo', 'Total Annihilation.exe');
-const DIST = { tt: join(REPO, 'dist', 'DATA'), st: join(REPO, 'dist', 'st', 'DATA') };
 
 describe('checkInstaller', () => {
 	it('refuses a file of the wrong size', async () => {
@@ -26,7 +26,7 @@ describe('checkInstaller', () => {
 });
 
 for (const target of Object.values(TARGETS)) {
-	const dist = DIST[target.id];
+	const dist = join(REPO, 'dist', target.folder, 'DATA');
 	const have = existsSync(INSTALLER) && existsSync(join(dist, 'GAME.DAT'));
 
 	describe.skipIf(!have)(`convert for ${target.name}`, () => {

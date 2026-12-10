@@ -9,12 +9,12 @@
 #
 #   tt       the default, the target TT: TOS 3.06, 2 MB ST-RAM, 4 MB
 #            TT-RAM, a VGA monitor, the 68030's caches. AnnihilaTTion,
-#            from dist.
+#            from dist/ANNIHILA.
 #   falcon   a 14 MB Falcon on a VGA monitor, running EmuTOS: the Falcon
-#            is an experiment. AnnihilaTTion, from dist.
+#            is an experiment. AnnihilaTTion, from dist/ANNIHILA.
 #   megaste  the ST's target, a Mega STE: TOS 2.06, 4 MB, a colour
 #            monitor. The program switches it to 16 MHz with its cache.
-#            Total NihiliST, from dist/st.
+#            Total NihiliST, from dist/NIHILIST.
 #   ste, st  the same on an STE or a plain ST.
 #
 # Environment: MACHINE, MONITOR (vga, the default, or for a Falcon rgb or
@@ -26,7 +26,7 @@
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 REPO=$HERE
 HATARI=${HATARI:-$(command -v hatari || echo /Applications/Hatari.app/Contents/MacOS/hatari)}
-GAME=$REPO/dist
+GAME=$REPO/dist/ANNIHILA
 PROGRAM=ANNIHILA.TOS
 case "${MACHINE:-tt}" in
   tt)
@@ -39,7 +39,7 @@ case "${MACHINE:-tt}" in
     MACHINE_FLAGS=(--machine falcon --fpu none --memsize 14 --mmu off --monitor "${MONITOR:-vga}" --data-cache on)
     ;;
   megaste | ste | st)
-    GAME=$REPO/dist/st
+    GAME=$REPO/dist/NIHILIST
     PROGRAM=NIHILIST.TOS
     TOS=${TOS:-$REPO/tmp/tos/tos206uk.img}
     MACHINE_FLAGS=(--machine "$MACHINE" --memsize "${MEM:-4}" --monitor rgb)

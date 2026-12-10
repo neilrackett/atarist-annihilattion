@@ -6,9 +6,9 @@
 # build.sh --full [DISC1 DISC2]
 # build.sh --st [INSTALLER]
 #
-# Builds AnnihilaTTion into dist, the folder to copy to the TT: ANNIHILA.TOS
-# and, in its DATA folder, the converted game data. Without --full, it plays
-# the demo:
+# Builds AnnihilaTTion into dist/ANNIHILA, the folder to copy to the TT:
+# ANNIHILA.TOS and, in its DATA folder, the converted game data. Without
+# --full, it plays the demo:
 #
 #   1. Unpacks the Total Annihilation demo (1997) installer, "Total
 #      Annihilation.exe", into tmp/ta-demo/data, if that is not done yet:
@@ -21,8 +21,8 @@
 #      through stcmd (atarist-toolkit-docker); set CROSS=direct to call
 #      m68k-atari-mintelf-gcc from the PATH instead.
 #
-# With --full, it plays the full game from its two CDs, into dist/full,
-# and its expansions from theirs when they are there:
+# With --full, it plays the full game from its two CDs, into
+# dist/full/ANNIHILA, and its expansions from theirs when they are there:
 #
 #   1. Unpacks the CDs' images into tmp/ta-full (tools/cd_extract.py), if
 #      that is not done yet: DISC1 and DISC2, or the CUE sheets (else the
@@ -34,12 +34,13 @@
 #   2. Converts the full game's data (about half an hour, and as much
 #      again with the expansions; ffmpeg, when there is one, for the
 #      films), if the converter or what was unpacked is newer.
-#   3. Compiles ANNIHILA.TOS, and copies it into dist/full, beside its DATA.
+#   3. Compiles ANNIHILA.TOS, and copies it into dist/full/ANNIHILA, beside
+#      its DATA.
 #
 # With --st, it builds Total NihiliST, the demo on the Atari ST, STE and Mega
-# STE, into dist/st, the folder to copy to the ST: NIHILIST.TOS, compiled
-# for the 68000 (make TARGET=st), and the demo's data converted for it
-# (convert.py --st), each step as for the TT.
+# STE, into dist/NIHILIST, the folder to copy to the ST: NIHILIST.TOS,
+# compiled for the 68000 (make TARGET=st), and the demo's data converted
+# for it (convert.py --st), each step as for the TT.
 #
 # Stops at the first step that fails. Needs python3 with numpy and Pillow.
 set -euo pipefail
@@ -68,7 +69,7 @@ find_disc() {
 
 if [ -n "$FULL" ]; then
   SRC=$REPO/tmp/ta-full
-  OUT=$REPO/dist/full
+  OUT=$REPO/dist/full/ANNIHILA
   PREVIEWS=$REPO/build/previews-full
   WHAT="the full game's data (about half an hour)"
   if [ ! -d "$SRC/data/maps" ]; then
@@ -92,7 +93,7 @@ if [ -n "$FULL" ]; then
 else
   DEMO=$REPO/tmp/ta-demo
   SRC=$DEMO
-  OUT=$REPO/dist${ST:+/st}
+  OUT=$REPO/dist/${PROGRAM%.TOS}
   PREVIEWS=$REPO/build/previews${ST:+-st}
   WHAT="the demo's data${ST:+ for the ST} (about a minute)"
   INSTALLER=${1:-$DEMO/Total Annihilation.exe}
@@ -129,8 +130,8 @@ else
   STCMD_NO_TTY=1 STCMD_QUIET=1 stcmd make TARGET=$TARGET
 fi
 if [ -n "$FULL" ]; then
-  cp "$REPO/dist/ANNIHILA.TOS" "$OUT/ANNIHILA.TOS"
+  cp "$REPO/dist/ANNIHILA/ANNIHILA.TOS" "$OUT/ANNIHILA.TOS"
 fi
 echo
-echo "Done: copy $PROGRAM and the DATA folder in $OUT to the $COMPUTER (for example to C:\\${PROGRAM%.TOS}) and run $PROGRAM."
+echo "Done: copy $OUT to the $COMPUTER's hard disk (for example as C:\\${OUT##*/}) and run $PROGRAM in it."
 du -sh "$OUT/DATA"

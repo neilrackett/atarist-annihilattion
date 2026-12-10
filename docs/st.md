@@ -21,7 +21,8 @@ convert it yourself:
   with the converted data in its `DATA` folder, and `NIHILIST.TOS` beside
   it.
 - On a Mac or Linux: `./build.sh --st` ([building](building.md#total-nihilist))
-  converts it into `dist/st/DATA` and compiles `dist/st/NIHILIST.TOS`.
+  converts it into `dist/NIHILIST/DATA` and compiles
+  `dist/NIHILIST/NIHILIST.TOS`, the folder to copy.
 
 Copy the folder to the ST's hard disk and run `NIHILIST.TOS`. To try it
 first, `make play TARGET=st` plays it in Hatari as a Mega STE.

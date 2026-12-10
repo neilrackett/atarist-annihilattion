@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The full game's menus, with both expansions (DATA=dist/full
+# The full game's menus, with both expansions (DATA=dist/full/ANNIHILA
 # tools/test_hatari.sh): the title, the campaigns by game, Battle Tactics'
 # first campaign (every mission open), the Arm campaign's missions and the
 # first one's briefing

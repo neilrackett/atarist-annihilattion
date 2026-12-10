@@ -42,7 +42,7 @@ AnnihilaTTion is the version you need if you have a TT & Falcon, that runs in
 TT medium resolution: 640x480 in 16 colours, the same screen size
 as the original.
 
-Run `ANNIHILA.TOS`.
+Build outputs to `dist/ANNIHILA`.
 
 ### System requirements
 
@@ -78,7 +78,7 @@ or Mega STE, that runs the complete Total Annihilation demo in ST low res.
 
 Best played on a Mega STE, but can be played (slightly more slowly) on any ST.
 
-Run `NIHILIST.TOS`.
+Build outputs to `dist/NIHILIST`.
 
 ### System requirements
 
@@ -106,8 +106,9 @@ Or build it yourself on Mac, Linux or WSL on Windows:
    and put it in `tmp/ta-demo/`
 1. Run `./build.sh` (see [Building](docs/building.md)), which also fetches
    [STDL](https://github.com/neilrackett/atarist-stdl), a submodule
-1. Copy `ANNIHILA.TOS` and the `DATA` folder in `dist` to a folder on
-   your TT's hard disk and run `ANNIHILA.TOS`
+1. Copy the `ANNIHILA` folder in `dist` to your TT's hard disk and run
+   `ANNIHILA.TOS` (for Total NihiliST, `./build.sh --st` and the
+   `NIHILIST` folder)
 
 To try it first, `make play` plays it in [Hatari](https://www.hatari-emu.org).
 
@@ -118,8 +119,8 @@ For the full game, experimentally on TT/Falcon only, on a Mac or Linux:
    with the expansions' too if you have them
 1. Run `./build.sh --full`, which takes about half an hour; for the films,
    install [ffmpeg](https://ffmpeg.org) first
-1. Copy `ANNIHILA.TOS` and the `DATA` folder in `dist/full` to a folder on
-   your TT's hard disk and run `ANNIHILA.TOS`
+1. Copy the `ANNIHILA` folder in `dist/full` to your TT's hard disk and
+   run `ANNIHILA.TOS`
 
 ## Controls
 
@@ -146,11 +147,12 @@ See [Playing](docs/playing.md) for the rest.
 1. Run `./build.sh` to unpack and convert the demo's data and compile the
    game, `./build.sh --full` for the full game, or `./build.sh --st` for
    Total NihiliST
-1. `ANNIHILA.TOS` and its `DATA` folder will be created in `dist`, or
-   `dist/full`; `NIHILIST.TOS` and its own in `dist/st`
+1. `ANNIHILA.TOS` and its `DATA` folder will be created in `dist/ANNIHILA`,
+   or `dist/full/ANNIHILA`; `NIHILIST.TOS` and its own in `dist/NIHILIST`.
+   Each folder is ready to copy to the hard disk as it is
 
-`stcmd make` compiles the program alone, into `dist/ANNIHILA.TOS`, and
-`stcmd make TARGET=st` into `dist/st/NIHILIST.TOS`.
+`stcmd make` compiles the program alone, into `dist/ANNIHILA/ANNIHILA.TOS`,
+and `stcmd make TARGET=st` into `dist/NIHILIST/NIHILIST.TOS`.
 
 ## Credits
 

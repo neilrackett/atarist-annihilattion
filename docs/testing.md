@@ -11,22 +11,23 @@ PNG.
 - `MACHINE=falcon` runs it as a Falcon, and with it
   `MONITOR=rgb` or `MONITOR=tv` on an RGB monitor or a TV instead of VGA.
 - `MACHINE=megaste`, `ste` or `st` runs [Total NihiliST](st.md),
-  `NIHILIST.TOS` with its data in `dist/st`, on that machine with TOS 2.06
-  (`tmp/tos/tos206uk.img`) and 4 MB; `MEM` sets another size in
+  `NIHILIST.TOS` with its data in `dist/NIHILIST`, on that machine with
+  TOS 2.06 (`tmp/tos/tos206uk.img`) and 4 MB; `MEM` sets another size in
   megabytes. `make test TARGET=st` builds it first and runs it as a Mega
   STE.
 - `PRG` names another program to run, to compare two builds.
 - `PROF=1` also writes Hatari's profile, which `tools/profsum.py` sums per
   function.
 - `DATA` names another game's folder, its data in `DATA` there, such as
-  `dist/full` for the full game.
+  `dist/full/ANNIHILA` for the full game.
 - `CLOCK` sets the CPU's speed in MHz, such as `CLOCK=16`.
 
 `tools/test_missions.sh SCRIPT [MISSION...]` runs a script on each of the
 full game's missions and skirmish maps in turn, the expansions' too, or
 those named (`ac05 cc12 cc001 bt042 sk01`), with the game in
-`dist/full`: the script's word `MISSION` becomes the mission's name, and a
-line a mission says how it ended and what the units' sprites took.
+`dist/full/ANNIHILA`: the script's word `MISSION` becomes the mission's
+name, and a line a mission says how it ended and what the units' sprites
+took.
 
 ## Scripts
 
@@ -87,8 +88,10 @@ and, for the full game with `tools/test_missions.sh`, in `tests/full/`:
   (`skirmish.txt`, on the `sk` maps)
 - the menus with the expansions: the campaigns by game, a Battle Tactics
   campaign with every mission open, the Arm campaign's missions and a
-  briefing (`menu.txt`, with `tools/test_hatari.sh` and `DATA=dist/full`)
+  briefing (`menu.txt`, with `tools/test_hatari.sh` and
+  `DATA=dist/full/ANNIHILA`)
 
 The web converter has its own test: `pnpm test` in `web/` converts the
 installer through Pyodide for each program and checks every file against
-`dist/DATA` and `dist/st/DATA` ([building](building.md#or-in-a-browser)).
+`dist/ANNIHILA/DATA` and `dist/NIHILIST/DATA`
+([building](building.md#or-in-a-browser)).

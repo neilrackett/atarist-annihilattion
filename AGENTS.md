@@ -31,10 +31,10 @@ the lessons that the docs don't: read the docs for what things are.
   data, not a test fixture. `dist/`, `build/` and `tmp/` are ignored for
   this reason.
 - **Folders**: build artifacts in `build/` (each target's objects in
-  `build/tt` and `build/st`); only what the machines need in `dist/`
-  (`ANNIHILA.TOS`, and the demo's data in `dist/DATA`), `dist/full` (the
-  full game's, its data in `dist/full/DATA`) and `dist/st` (`NIHILIST.TOS`
-  and the ST's data in `dist/st/DATA`);
+  `build/tt` and `build/st`); only what the machines need in `dist/`, a
+  folder each that is copied to the hard disk as it is: `dist/ANNIHILA`
+  (`ANNIHILA.TOS` and the demo's `DATA`), `dist/full/ANNIHILA` (the full
+  game's) and `dist/NIHILIST` (`NIHILIST.TOS` and the ST's `DATA`);
   the demo, the CDs' images and what they unpack to, test runs and TOS
   images in `tmp/` (`tmp/ta-demo`, `tmp/disks`, `tmp/ta-full`, its
   expansions in `tmp/ta-full/cc` and `bt`, `tmp/runs`, `tmp/tos`). Nothing
@@ -74,10 +74,10 @@ the lessons that the docs don't: read the docs for what things are.
 
 ```
 ./build.sh                       # unpack and convert the demo, then compile
-./build.sh --full                # the full game, from the CDs in tmp/disks, into dist/full
-./build.sh --st                  # Total NihiliST: the demo for the ST, into dist/st
-STCMD_NO_TTY=1 stcmd make        # compile dist/ANNIHILA.TOS only (agents, CI)
-STCMD_NO_TTY=1 stcmd make TARGET=st   # compile dist/st/NIHILIST.TOS only
+./build.sh --full                # the full game, from the CDs in tmp/disks, into dist/full/ANNIHILA
+./build.sh --st                  # Total NihiliST: the demo for the ST, into dist/NIHILIST
+STCMD_NO_TTY=1 stcmd make        # compile dist/ANNIHILA/ANNIHILA.TOS only (agents, CI)
+STCMD_NO_TTY=1 stcmd make TARGET=st   # compile dist/NIHILIST/NIHILIST.TOS only
 ```
 
 gcc 13 `m68k-atari-mintelf` with mintlib, through `stcmd`
@@ -99,7 +99,7 @@ folder: the result is incomplete).
 `tools/test_hatari.sh NAME SCRIPT [SECONDS]` runs a script headless; the log is
 `tmp/runs/NAME/hd/OALOG.TXT`, which ends in `result N` for a mission.
 `MACHINE=falcon` runs the Falcon (`MONITOR=rgb` or `tv` for its RGB
-mode), `MACHINE=megaste`, `ste` or `st` Total NihiliST from `dist/st`
+mode), `MACHINE=megaste`, `ste` or `st` Total NihiliST from `dist/NIHILIST`
 (TOS 2.06 from `tmp/tos/tos206uk.img`, 4 MB; `MEM=` another size),
 `PRG=` another build, `PROF=1` writes a profile for `tools/profsum.py`,
 `CLOCK=16` runs the CPU at 16 MHz.
@@ -130,8 +130,8 @@ its scancode, `keypress q` the key with that character. Esc then Q quits
 a mission.
 
 For the full game, `tools/test_missions.sh tests/full/look.txt` runs a
-script on each of its 50 missions (`DATA=dist/full`), or those named; each
-must load and play to its end without failing.
+script on each of its 50 missions (`DATA=dist/full/ANNIHILA`), or those
+named; each must load and play to its end without failing.
 
 **Before committing a change to drawing**, check that it still draws the
 same:
@@ -141,9 +141,9 @@ same:
   `cp -R extern build/old` (STDL, which `git archive` leaves out), then
   `stcmd make` and `stcmd make TARGET=st` in `build/old`.
 - Battle screenshots must stay pixel-identical: run the same script with
-  both builds (`PRG=build/old/dist/ANNIHILA.TOS`, or
-  `PRG=build/old/dist/st/NIHILIST.TOS` with `MACHINE=megaste`) and compare
-  the PNGs.
+  both builds (`PRG=build/old/dist/ANNIHILA/ANNIHILA.TOS`, or
+  `PRG=build/old/dist/NIHILIST/NIHILIST.TOS` with `MACHINE=megaste`) and
+  compare the PNGs.
 - The `check` command logs where the composite differs from the background
   with the units drawn on it afresh, and the screen from the composite.
   Outside what the frame drew over the units (shots, effects, boxes), the
@@ -523,8 +523,9 @@ costs. What is the ST's own:
     that no platform's summation order can change a byte.
 - `cd web && pnpm test` converts `tmp/ta-demo/Total Annihilation.exe`
   through Pyodide in Node, for each target, about three minutes, and checks
-  every file against `dist/DATA` and `dist/st/DATA`. It skips a target
-  without the installer or its data, as on GitHub's runners. Run it after
+  every file against `dist/ANNIHILA/DATA` and `dist/NIHILIST/DATA`. It
+  skips a target without the installer or its data, as on GitHub's
+  runners. Run it after
   any change to `tools/*.py`. The web converter does the demo only; the
   full game's CDs and films are `build.sh --full`'s.
 - TA's data has its typos: numbers such as `3.6.`, a script moving a unit
