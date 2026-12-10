@@ -135,7 +135,7 @@ cost. A key or a click skips a film.
   play: the full game needs a hard disk, not floppies. Its data takes about
   300 MB, a third of it the films.
 - It needs the TT's own video, and stops with a message on any other machine
-  but a Falcon ([an experiment](falcon.md)).
+  but a Falcon (an experiment).
 - The 68030's caches are switched on while it runs, and put back on exit.
 - With a GemDrive (ACSI2STM) card, a program in the card's AUTO folder has
   been seen to make later C programs hang at a blank screen: rename the AUTO

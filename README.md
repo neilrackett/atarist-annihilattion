@@ -1,27 +1,29 @@
-# AnnihilaTTion
+# The AnnihilaTTion Engine
 
 <img src="./docs/images/annihilattion.gif" alt="The army sent at the CORE KBot base, and the Commander's march on it, in TT medium resolution" width="640" height="480"/>
 
-Total Annihilation engine for the Atari TT, by [Neil Rackett](https://neilrackett.com/atarist)
+Total Annihilation engine for the Atari ST, TT & Falcon, by [Neil Rackett](https://neilrackett.com/atarist)
 
 ## Introduction
 
 Total Annihilation, the real-time strategy classic, on an Atari TT!
 
-AnnihilaTTion is a demake of Total Annihilation for the TT030, in TT medium
-resolution: 640x480 in 16 colours, the same screen size as the original. It
-plays the free demo's three Arm missions, or, converted from your own CDs,
-the full game: both campaigns' 50 missions with their briefings and spoken
-narration, skirmishes against the computer on 24 of its multiplayer maps,
-all 157 units on land, at sea and in the air, the CD's music and the films.
-With its expansions' CDs too, it plays The Core Contingency's two campaigns
-and Battle Tactics' eight, their units (272 in all) and their worlds, and
-skirmishes on 40 maps.
-Everything is converted from the game's own data. It's not quite _total_,
-as the TT needs a few compromises, but it's recognisably Total Annihilation.
+The AnnihilaTTion Engine is a demake of Total Annihilation for the Atari ST
+family of computers that comes in 2 versions:
 
-[Watch the full video](docs/images/annihilattion.mp4), with sound: the menus,
-the briefing and the march on the CORE KBot base.
+- AnnihilaTTion for Atari TT & Falcon
+- Total NihiliST for Atari ST
+
+Both currently play the free [Total Annihilation demo](https://archive.org/details/TotalAnnihilation_201405)'s
+three Arm missions, with work already underway to support the full game and
+expansion packs.
+
+Everything is converted from the game's own data. It's not quite _total_,
+as it needed a few compromises, but it's recognisably and very playably
+Total Annihilation at the same speed as the original.
+
+To play, just drop the demo installer into the [web app](https://labs.neilrackett.com/atarist-annihilattion/)
+and copy the files to your hard disk.
 
 - [Playing](docs/playing.md): what it plays and leaves out, controls, and
   running it on a TT
@@ -29,25 +31,75 @@ the briefing and the march on the CORE KBot base.
   building
 - [How it works](docs/how-it-works.md): the converter and the engine
 - [Testing](docs/testing.md): scripted test runs in Hatari
-- [On a Falcon](docs/falcon.md): an experiment
-- [Total NihiliST](docs/st.md): the demo on an Atari ST
 
-The demo is the easy way in; the full game needs your own copy of Total
-Annihilation on CD.
+The AnnihilaTTion Engine is built using [STDL](https://neilrackett.com/atarist/atarist-stdl).
 
-## Run
+## AnnihilaTTion
 
-AnnihilaTTion plays the demo's own data, which isn't included here, so you
-convert it yourself. The easiest way is in your browser:
+<img src="./docs/images/annihilattion.png" alt="The AnnihilaTTion Engine running on an Atari TT" width="640" height="480" />
+
+AnnihilaTTion is the version you need if you have a TT & Falcon, that runs in
+TT medium resolution: 640x480 in 16 colours, the same screen size
+as the original.
+
+Run `ANNIHILA.TOS`.
+
+### System requirements
+
+- Atari TT030 with TOS 3.06, 2MB ST-RAM and 4MB TT-RAM
+- Falcon030 with 6MB free RAM
+- A colour monitor
+- 7MB of hard disk space
+
+### WIP
+
+AnnihilaTTion now has experimental support for the full game and expansion CDs!
+
+You can convert the original full game CD to play both campaigns' 50 missions
+with their briefings and spoken narration, skirmishes against the computer on
+24 of its multiplayer maps, all 157 units on land, at sea and in the air, the
+CD's music and the films.
+
+With its expansions' CDs too, it plays The Core Contingency's two campaigns
+and Battle Tactics' eight, their units (272 in all) and their worlds, and
+skirmishes on 40 maps.
+
+[Watch the full video](docs/images/annihilattion.mp4), with sound: the menus,
+the briefing and the march on the CORE KBot base.
+
+- Requires 300MB hard disk space for full game, 600MB with expansions
+
+## Total NihiliST
+
+<img src="./docs/images/nihilist.png" alt="Total NihiliST running on an Atari Mega STE" width="640" height="400" />
+
+Total NihiliST is the AnnihilaTTion Engine for anyone with an ST, STE, Mega ST
+or Mega STE, that runs the complete Total Annihilation demo in ST low res.
+
+Best played on a Mega STE, but can be played (slightly more slowly) on any ST.
+
+Run `NIHILIST.TOS`.
+
+### System requirements
+
+- Atari ST with 4MB of RAM (Mega STE recommended)
+- A colour monitor
+- 4MB of hard disk space
+
+## Building
+
+AnnihilaTTion plays the demo's own data, which you can convert yourself in
+your browser:
 
 1. Download **Total Annihilation.exe**, the demo's installer, from the
    [Internet Archive](https://archive.org/details/TotalAnnihilation_201405)
-1. Drop it on the [data converter](https://labs.neilrackett.com/ataritt-annihilattion/),
+1. Drop it on the [data converter](https://labs.neilrackett.com/atarist-annihilattion/),
    which gives you an `ANNIHILA` folder with the converted data in its
    `DATA` folder, and `ANNIHILA.TOS` beside it
-1. Copy the folder to your TT's hard disk and run `ANNIHILA.TOS`
+1. Copy the folder to your TT's hard disk and run `ANNIHILA.TOS` (TT/Falcon)
+   or `NIHILIST.TOS` (ST)
 
-Or build it all on a Mac or Linux:
+Or build it yourself on Mac, Linux or WSL on Windows:
 
 1. Download **Total Annihilation.exe**, the demo's installer, from the
    [Internet Archive](https://archive.org/details/TotalAnnihilation_201405)
@@ -59,7 +111,7 @@ Or build it all on a Mac or Linux:
 
 To try it first, `make play` plays it in [Hatari](https://www.hatari-emu.org).
 
-For the full game, on a Mac or Linux:
+For the full game, experimentally on TT/Falcon only, on a Mac or Linux:
 
 1. Make images of your two Total Annihilation CDs (CUE and BIN, or ISO) and
    put them in `tmp/disks` (see [Building](docs/building.md#the-full-game)),
@@ -68,16 +120,6 @@ For the full game, on a Mac or Linux:
    install [ffmpeg](https://ffmpeg.org) first
 1. Copy `ANNIHILA.TOS` and the `DATA` folder in `dist/full` to a folder on
    your TT's hard disk and run `ANNIHILA.TOS`
-
-## Total NihiliST
-
-The same engine also builds for the Atari ST as Total NihiliST: the demo's
-three missions in ST low resolution, 320x200 in 16 colours, at half the
-TT's scale, for a 4MB Mega STE first. It plays the demo, for now. Choose
-**Total NihiliST** at the top of the
-[data converter](https://labs.neilrackett.com/ataritt-annihilattion/#st),
-or run `./build.sh --st`, and copy `NIHILIST.TOS` and its `DATA` folder (in
-`dist/st`) to your ST's hard disk. See [Total NihiliST](docs/st.md).
 
 ## Controls
 
@@ -94,19 +136,6 @@ or run `./build.sh --st`, and copy `NIHILIST.TOS` and its `DATA` folder (in
 | Esc | Pause (Q then quits the mission) |
 
 See [Playing](docs/playing.md) for the rest.
-
-## System requirements
-
-- Atari TT030 with TOS 3.06, 2MB ST-RAM and 4MB TT-RAM
-- A colour monitor for TT medium resolution
-- About 7MB of hard disk space for the demo, 300MB for the full game, or
-  600MB with its expansions
-- Experimental: a Falcon030 with a VGA monitor, an RGB monitor or a TV,
-  and 6MB free RAM (see [On a Falcon](docs/falcon.md))
-
-Total NihiliST needs a Mega STE with TOS 2.06 and 4MB of RAM, a colour
-monitor and about 4MB of hard disk space. An STE or a plain ST with 4MB
-plays it too, more slowly.
 
 ## Build
 

@@ -1,11 +1,11 @@
-# Building AnnihilaTTion
+# Building the AnnihilaTTion Engine
 
-AnnihilaTTion plays Total Annihilation's own missions, units and maps,
-converted for the TT on a modern computer: the free demo's, or the full
-game's from your own CDs, with its two expansions' if you have those too.
-None of them is part of this repository: you download the demo, or make
-images of your CDs, and `build.sh` does the rest. The same goes for
-[Total NihiliST](#total-nihilist), the demo for the ST.
+AnnihilaTTion, the engine's program for the TT, plays Total Annihilation's
+own missions, units and maps, converted for the TT on a modern computer: the
+free demo's, or the full game's from your own CDs, with its two expansions'
+if you have those too. None of them is part of this repository: you download
+the demo, or make images of your CDs, and `build.sh` does the rest. The same
+goes for [Total NihiliST](#total-nihilist), the demo for the ST.
 
 ## What you need
 
@@ -127,7 +127,7 @@ folder on the ST's hard disk and run `NIHILIST.TOS` from it. See
 
 Each push to `main` also builds `ANNIHILA.TOS` and `NIHILIST.TOS` on GitHub
 and puts them on the
-[latest release](https://github.com/neilrackett/ataritt-annihilattion/releases/tag/latest)
+[latest release](https://github.com/neilrackett/atarist-annihilattion/releases/tag/latest)
 (`.github/workflows/release.yml`). They are the programs alone: the data
 they play is still converted on your own computer.
 
@@ -155,7 +155,7 @@ of the units' sprites' cache. This version has not yet run on a real TT.
 
 ## Or in a browser
 
-The [data converter](https://labs.neilrackett.com/ataritt-annihilattion/)
+The [data converter](https://labs.neilrackett.com/atarist-annihilattion/)
 does `build.sh`'s first two steps in a web page: choose AnnihilaTTion or
 Total NihiliST at its top, drop the installer on it and it gives back the
 converted data, the same files byte for byte, with the latest
@@ -184,7 +184,7 @@ either is missing. Each push to `main` that changes
 | `make test TEST=tests/win2.txt` | builds, then runs one test script headless ([testing](testing.md)) |
 
 `make play` and `make test` run on the computer itself, not through `stcmd`,
-as Hatari does; `MACHINE=falcon` runs either as a [Falcon](falcon.md), and
+as Hatari does; `MACHINE=falcon` runs either as a Falcon, and
 `MONITOR=rgb` or `MONITOR=tv` puts that Falcon on an RGB monitor or a TV.
 `TARGET=st` builds Total NihiliST with `build.sh --st` and runs it as a
 Mega STE, or `MACHINE=ste` or `st` as those.

@@ -1,14 +1,15 @@
-# Working on AnnihilaTTion
+# Working on the AnnihilaTTion Engine
 
-AnnihilaTTion is a Total Annihilation engine for the Atari TT, playing the
-free demo's three Arm missions, or the full game's two campaigns from its
-CDs, with The Core Contingency's and Battle Tactics' from theirs when they
-are there, in TT medium (640x480, 16 colours). It is a small engine of its
-own, written in C for the 68030, plus a Python converter that turns the
-game's data into what the engine reads; the demo, the full game and its
-expansions convert to the same files, and one program plays any of them.
+The AnnihilaTTion Engine is a Total Annihilation engine for the Atari ST, TT
+and Falcon, in two programs. AnnihilaTTion, the TT's, plays the free demo's
+three Arm missions, or the full game's two campaigns from its CDs, with The
+Core Contingency's and Battle Tactics' from theirs when they are there, in
+TT medium (640x480, 16 colours). It is a small engine of its own, written in
+C for the 68030, plus a Python converter that turns the game's data into
+what the engine reads; the demo, the full game and its expansions convert
+to the same files, and one program plays any of them.
 
-The same source builds Total NihiliST, the engine for the Atari ST: the
+The same source builds Total NihiliST, its program for the Atari ST: the
 demo's three missions in ST low (320x200, 16 colours) at half the TT's
 scale, for a 4 MB Mega STE first, built for the 68000 (`make TARGET=st`)
 from data the converter writes with `--st`. This file holds the rules and
@@ -20,7 +21,6 @@ the lessons that the docs don't: read the docs for what things are.
 | getting the demo, building, `make`, the web converter | [docs/building.md](docs/building.md) |
 | the converter and the engine, file by file | [docs/how-it-works.md](docs/how-it-works.md) |
 | test scripts and their commands | [docs/testing.md](docs/testing.md) |
-| the Falcon experiment | [docs/falcon.md](docs/falcon.md) |
 | Total NihiliST, the ST's build | [docs/st.md](docs/st.md) |
 
 ## Rules
@@ -62,9 +62,11 @@ the lessons that the docs don't: read the docs for what things are.
   - Leave Hatari's speed against a real TT or ST out of the docs, and any
     figures estimated from it. Real numbers go in only once measured on
     Neil's TT, or on a real Mega STE.
-  - The tagline is "Total Annihilation engine for the Atari TT", and Total
-    NihiliST's "Total Annihilation engine for the Atari ST"; elsewhere make
-    it clear that the ST's plays the demo, for now.
+  - The project is the AnnihilaTTion Engine, "Total Annihilation engine
+    for the Atari ST, TT & Falcon", and its programs are AnnihilaTTion,
+    "Total Annihilation engine for the Atari TT", and Total NihiliST, "Total
+    Annihilation engine for the Atari ST"; elsewhere make it clear that the
+    ST's plays the demo, for now.
   - Write as the rest of the docs do: plain British English, short
     sentences, no marketing.
 
@@ -576,7 +578,7 @@ or [neilrackett.com/atarist/atarist-nihilist](https://neilrackett.com/atarist/at
 | --- | --- | --- |
 | `release.yml` | push to `main` | builds `ANNIHILA.TOS` and `NIHILIST.TOS` onto the `latest` release and moves the `latest` tag |
 | `pr.yml` | pull requests | builds both, nothing more |
-| `pages.yml` | push to `main` touching `web/`, `tools/*.py` or itself | tests and builds `web/` and publishes it to `gh-pages`, served at [labs.neilrackett.com/ataritt-annihilattion](https://labs.neilrackett.com/ataritt-annihilattion/) |
+| `pages.yml` | push to `main` touching `web/`, `tools/*.py` or itself | tests and builds `web/` and publishes it to `gh-pages`, served at [labs.neilrackett.com/atarist-annihilattion](https://labs.neilrackett.com/atarist-annihilattion/) |
 
 `release.yml` and `pr.yml` ignore pushes that touch only the docs or
 `web/`.

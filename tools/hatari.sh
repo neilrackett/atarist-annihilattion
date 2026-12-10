@@ -11,7 +11,7 @@
 #            TT-RAM, a VGA monitor, the 68030's caches. AnnihilaTTion,
 #            from dist.
 #   falcon   a 14 MB Falcon on a VGA monitor, running EmuTOS: the Falcon
-#            is an experiment (docs/falcon.md). AnnihilaTTion, from dist.
+#            is an experiment. AnnihilaTTion, from dist.
 #   megaste  the ST's target, a Mega STE: TOS 2.06, 4 MB, a colour
 #            monitor. The program switches it to 16 MHz with its cache.
 #            Total NihiliST, from dist/st.

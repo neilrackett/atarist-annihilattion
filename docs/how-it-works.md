@@ -1,14 +1,15 @@
-# How AnnihilaTTion works
+# How the AnnihilaTTion Engine works
 
-AnnihilaTTion is a small engine written in C for the 68030, with a converter
-in Python that turns Total Annihilation's data into what that engine reads:
-the free demo's, or the full game's from its CDs, with its two expansions'
-from theirs when they are there. They all convert to the same files, so one
-program plays them all.
+The AnnihilaTTion Engine is a small engine written in C for the 68030, with
+a converter in Python that turns Total Annihilation's data into what that
+engine reads: the free demo's, or the full game's from its CDs, with its two
+expansions' from theirs when they are there. They all convert to the same
+files, so one program plays them all.
 
-The same source and converter make Total NihiliST, the engine for the
-Atari ST, which plays the demo at half the TT's scale: what differs is in
-[Total NihiliST](st.md). This page describes the TT's.
+The same source and converter make both its programs: AnnihilaTTion for the
+TT, and Total NihiliST for the Atari ST, which plays the demo at half the
+TT's scale: what differs is in [Total NihiliST](st.md). This page describes
+the TT's.
 
 ## The converter
 

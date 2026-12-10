@@ -1,4 +1,4 @@
-# Testing AnnihilaTTion
+# Testing the AnnihilaTTion Engine
 
 `make test TEST=tests/SCRIPT.txt` builds, then runs
 `tools/test_hatari.sh SCRIPT tests/SCRIPT.txt`. That runs `ANNIHILA.TOS`
@@ -8,7 +8,7 @@ headless in Hatari as the target TT (with the TOS image in `tmp/tos`, or
 program's log is `hd/OALOG.TXT` there, and every shot the script took is a
 PNG.
 
-- `MACHINE=falcon` runs it as a [Falcon](falcon.md), and with it
+- `MACHINE=falcon` runs it as a Falcon, and with it
   `MONITOR=rgb` or `MONITOR=tv` on an RGB monitor or a TV instead of VGA.
 - `MACHINE=megaste`, `ste` or `st` runs [Total NihiliST](st.md),
   `NIHILIST.TOS` with its data in `dist/st`, on that machine with TOS 2.06

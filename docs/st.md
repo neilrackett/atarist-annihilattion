@@ -1,9 +1,9 @@
 # Total NihiliST
 
-Total NihiliST is AnnihilaTTion built for the Atari ST: the same engine and
-the same converter, for a Mega STE first. It plays the free demo's three Arm
-missions in ST low resolution, 320x200 in 16 colours, with their briefings
-and spoken narration. It plays the demo, for now.
+Total NihiliST is the AnnihilaTTion Engine built for the Atari ST: the same
+engine and the same converter, for a Mega STE first. It plays the free
+demo's three Arm missions in ST low resolution, 320x200 in 16 colours, with
+their briefings and spoken narration. It plays the demo, for now.
 
 The converter draws the demo's art at half the TT's scale, so the
 battlefield shows about as much of the map as the TT does. The screen keeps
@@ -16,7 +16,7 @@ Total NihiliST plays the demo's own data, which isn't included here, so you
 convert it yourself:
 
 - In your browser: choose **Total NihiliST** on the
-  [data converter](https://labs.neilrackett.com/ataritt-annihilattion/#st)
+  [data converter](https://labs.neilrackett.com/atarist-annihilattion/#st)
   and drop the demo's installer on it. It gives you a `NIHILIST` folder
   with the converted data in its `DATA` folder, and `NIHILIST.TOS` beside
   it.

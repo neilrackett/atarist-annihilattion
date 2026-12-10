@@ -9,7 +9,7 @@ import { defineConfig } from 'vite';
 //
 //   BASE=/ pnpm run build
 export default defineConfig({
-	base: process.env.BASE ?? '/ataritt-annihilattion/',
+	base: process.env.BASE ?? '/atarist-annihilattion/',
 	build: {
 		target: 'es2022',
 	},
