@@ -164,6 +164,10 @@ ST, as the averages hide such ticks.
 - Profile with `noinline` on the functions you are comparing, in both
   builds. Otherwise GCC folds them into `game_run`, which the profile never
   lists, and their cost disappears from it.
+- `PROF=1` starts the profile when `test_hatari.sh` sees the mission
+  loaded in the log, which it looks at twice a second, so in `fast` mode
+  most of a mission's start is over by then. Time the start with `HZ200`
+  and `test_log()` around its parts instead.
 - A whole script's average includes a mission's first frames, which draw
   everything. To measure steady frames, take the difference between two
   `stats` lines.
