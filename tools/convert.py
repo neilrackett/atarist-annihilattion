@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Converts Total Annihilation's game data for AnnihilaTTion on the Atari
-TT, the demo's or the full game's, or with --st the demo's for Total
-NihiliST on the Atari ST, STE and Mega STE.
+TT, or with --st for Total NihiliST on the Atari ST, STE and Mega STE: the
+demo's, or the full game's with its expansions'.
 
 usage: convert.py [--st] DATA_DIR OUT_DIR [PREVIEW_DIR]
 
@@ -17,7 +17,6 @@ For the ST everything is drawn at half the size it is in the game, for a
 320x200 screen. The game's coordinates stay as TA's: a pixel of the art is
 two of the battlefield's, so the simulation and everything it reads
 (ranges, speeds, sizes) are as on the TT, and only the drawing is halved.
-The ST has no expansions, skirmishes, music or films.
 
 OUT_DIR receives the files the program reads, all big-endian:
 
@@ -38,7 +37,8 @@ OUT_DIR receives the files the program reads, all big-endian:
   TITLE.IMG, SINGLE.IMG, BRIEFARM.IMG, BRIEFCOR.IMG  full-screen pictures
                 with their own palettes (TA's 640x480 made 320x200 for the
                 ST)
-  MUSIC02.SND ..  the CD's music, signed 8-bit at 12517 Hz (the full game)
+  MUSIC02.SND ..  the CD's music, signed 8-bit at 12517 Hz (the ST's at
+                6258 Hz; the full game)
   FILM1.DAT, FILM1.SND ..  the films, for TT low resolution, and their
                 sound (the full game, with ffmpeg to decode them): 1 the
                 Cavedog logo, 2 the introduction, 3 Arm's victory, 4
@@ -67,8 +67,9 @@ NO_TYPE = 0xFFFF            # data.h's: no unit type
 MAX_BUILD = 32              # build options a unit's record holds
 MAX_WEAPONS = 255           # a shot's weapon is a byte
 ENGINE_ANIMS = ['explode5']  # effects the engine shows by number (data.h, ANIM_*)
-# The memory a mission's map may take on the TT: its tiles, its cells, and
-# what the engine keeps for each cell (map_memory())
+# The memory a mission's map may take: its tiles, its cells, and what the
+# engine keeps for each cell (map_memory()); the TT's here, the ST's in
+# set_target()
 MISSION_BUDGET = 1900 * 1024
 # and what its whole file and the engine's arrays may: as much as the full
 # game's largest (a skirmish on Pincushion, 2157.4 KB) takes, so that the
@@ -82,22 +83,22 @@ TILE = 32                   # a tile's pixels across and down
 PIC = 64                    # a build picture's
 BF_SCALE = 1                # TA's pixels a battlefield pixel, as data.h's BF() and WORLD()
 TILE_BYTES = TILE * TILE // 2
-NARRATION_RATE = 12517      # the briefings' narration's
+STREAM_RATE = 12517         # what the mixer streams from the disk: the narration, the music and the films' sound
 ST = False                  # converting for the ST (set_target())
-FULL_GAME = True            # the full game's skirmishes, expansions, music and films: the TT's, as target.h's
 
 
 def set_target(st):
     """The sizes and limits for the TT, or with st for the ST: the
     battlefield at half TA's scale, the sounds at the ST's rate, and the
-    maps in less memory, the demo's third mission, the largest, taking
-    about 700 KB of it."""
-    global ST, FULL_GAME, MISSION_BUDGET, MISSION_TOTAL, MAX_TILES, TILE, PIC, BF_SCALE, TILE_BYTES, NARRATION_RATE
-    ST, FULL_GAME = st, not st
+    maps in less memory, though room enough for the largest the TT plays
+    (The Core Contingency's 480x480, whose cells and the engine's arrays
+    for them take 1628 KB) with their tiles a quarter of the TT's size."""
+    global ST, MISSION_BUDGET, MISSION_TOTAL, MAX_TILES, TILE, PIC, BF_SCALE, TILE_BYTES, STREAM_RATE
+    ST = st
     if st:
-        MISSION_BUDGET, MISSION_TOTAL, MAX_TILES = 1100 * 1024, 1200 * 1024, 4096
+        MISSION_BUDGET, MISSION_TOTAL, MAX_TILES = 1700 * 1024, 1800 * 1024, 4096
         TILE, PIC, BF_SCALE = 16, 32, 2
-        NARRATION_RATE = SOUND_RATE_ST
+        STREAM_RATE = SOUND_RATE_ST
     TILE_BYTES = TILE * TILE // 2
 
 # ------------------------------------------------------------------ helpers
@@ -333,7 +334,7 @@ def find_missions():
         for m in c.missions:
             files[c.game] += 1
             m.file = '%s%03d' % (EXPANSIONS[c.game - 1][0], files[c.game]) if c.game else m.base
-    sk = find_skirmish(set(m.map for c in camps for m in c.missions)) if FULL_GAME else []
+    sk = find_skirmish(set(m.map for c in camps for m in c.missions))
     if sk:
         camps.append(Campaign('SKIRMISH', 2, 0, sk))
     return camps
@@ -373,7 +374,7 @@ def fits(stem, tiles):
 
 
 def find_skirmish(campaign_maps):
-    """The multiplayer maps that fit the TT, for skirmishes: an Arm Commander
+    """The multiplayer maps that fit the machine, for skirmishes: an Arm Commander
     at the map's first start and a Core one at its second, 1000 metal and
     energy each, and the enemy's Commander to kill. [Mission]."""
     out = []
@@ -391,7 +392,7 @@ def find_skirmish(campaign_maps):
         if 'startpos1' not in starts or 'startpos2' not in starts:
             continue
         if not fits(stem, SKIRMISH_TILES):
-            print('  skirmish map left out, too large for the TT:', stem)
+            print('  skirmish map left out, too large for the %s:' % ('ST' if ST else 'TT'), stem)
             continue
         m = Mission()
         m.base = m.file = 'sk%02d' % (len(out) + 1)
@@ -1544,7 +1545,7 @@ def write_sounds(out):
 
 
 def music_tracks(out, folder):
-    """The CD's tracks as signed 8-bit mono at 12517 Hz, MUSICnn.SND; each one
+    """The CD's tracks as signed 8-bit mono at STREAM_RATE, MUSICnn.SND; each one
     as calm (0) or loud (1), for the game to play the loud ones in battle:
     the busier half, by how much the sound changes from one moment to the
     next (drums and brass against strings and pads). Returns [(number,
@@ -1556,7 +1557,7 @@ def music_tracks(out, folder):
         num = int(f[5:7])
         a, fr, ch = wav_samples(os.path.join(folder, f))
         busy = int(np.abs(np.diff(a[::4])).mean())
-        s = resample(a, fr, 12517, 256 * ch)
+        s = resample(a, fr, STREAM_RATE, 256 * ch)
         open(os.path.join(out, 'MUSIC%02d.SND' % num), 'wb').write(s)
         tracks.append([num, busy, len(s)])
         print('MUSIC%02d.SND' % num, len(s), 'bytes, busy', busy)
@@ -1566,38 +1567,91 @@ def music_tracks(out, folder):
     return [tuple(t) for t in tracks]
 
 
-FILM_LINES, FILM_GROUPS = 240, 20     # a film's picture: 320x240, in 16-pixel groups
+FILM_GROUPS = 20    # a film's picture's 16-pixel groups across its 320 pixels
 FILM_SAME = 8       # a group whose colours change less than this on average stays as it is
 # A film's budget: a frame's share, a little less than a TT reads from
 # GemDrive and draws in a frame's time (the splash film asks for more); what
 # the player reads before the first frame (FILM_LEAD in film.c); and what
 # quieter frames may save for busier ones, which a TT with 4 MB of TT-RAM
-# has room to read ahead
+# has room to read ahead. An ST's frames are half the size, and it is
+# given less of them, as its disk is slower.
 FILM_FRAME_BYTES = 26 * 1024
+FILM_FRAME_BYTES_ST = 12 * 1024
 FILM_LEAD = 1024 * 1024
 FILM_BANK = 2048 * 1024
+FILM_BANK_ST = 1024 * 1024
 
 
-def film_planes(idx):
-    """A 320-wide picture's palette indices as TT low's 8 interleaved planes:
-    (rows, 20, 16) bytes, a group's 8 plane words."""
-    words = plane_words(idx, planes=8)
-    return words.astype('>u2').view(np.uint8).reshape(idx.shape[0], FILM_GROUPS, 16)
+def film_planes(idx, planes):
+    """A 320-wide picture's palette indices as interleaved planes, TT low's 8
+    or ST low's 4: (rows, 20, planes * 2) bytes, a group's plane words."""
+    words = plane_words(idx, planes=planes)
+    return words.astype('>u2').view(np.uint8).reshape(idx.shape[0], FILM_GROUPS, planes * 2)
+
+
+def film_kmeans(x, cent, iters):
+    """k-means of the colours x (n x 3, weighted as quant's) from the centres
+    cent (16 x 3), deterministic: returns the centres. A centre no colour
+    is nearest moves to the colour served worst, as one left from another
+    scene would stay unused."""
+    cent = cent.copy()
+    for _ in range(iters):
+        d = ((x[:, None, :] - cent[None, :, :]) ** 2).sum(-1)
+        lab = d.argmin(1)
+        worst = d.min(1)
+        for k in range(len(cent)):
+            m = lab == k
+            if m.any():
+                cent[k] = x[m].mean(0)
+            else:
+                i = int(worst.argmax())
+                cent[k] = x[i]
+                worst[i] = 0
+    return cent
+
+
+def film_error(x, pal):
+    """How far the colours x (weighted) lie from a palette (weighted), on average."""
+    return float(np.sqrt(((x[:, None, :] - pal[None, :, :]) ** 2).sum(-1).min(1)).mean())
+
+
+def st_film_palette(rgb, pal):
+    """An ST film frame's 16 colours: the last frame's, pal, while they serve
+    it about as well as colours chosen for it, else those (k-means from the
+    last frame's, so that the colours change as little as they can). rgb is
+    the frame (h, w, 3); returns 16 (r, g, b), STE levels."""
+    x = rgb[::4, ::4].reshape(-1, 3).astype(np.float32) * quant.WEIGHT
+    if pal is None:
+        # seeded from colours spread through the frame, darkest to lightest
+        order = np.argsort(x @ np.array([0.3, 0.59, 0.11], np.float32), kind='stable')
+        cent = film_kmeans(x, x[order[np.linspace(0, len(x) - 1, 16).astype(np.int64)]], 10)
+    else:
+        cent = film_kmeans(x, np.array(pal, np.float32) * quant.WEIGHT, 4)
+    new = [quant.to_levels(np.clip(c / quant.WEIGHT, 0, 255)) for c in cent]
+    if pal is None or film_error(x, np.array(pal, np.float32) * quant.WEIGHT) > \
+            1.15 * film_error(x, np.array(new, np.float32) * quant.WEIGHT) + 2:
+        return new
+    return pal
 
 
 def write_films(out, folder):
-    """FILMn.DAT: a film at 15 frames a second for TT low resolution: each
-    frame its palette when it changed (256 TT colours), then a bit for each
-    16-pixel group of its 320x240 picture that looks different from what is
-    shown (by FILM_SAME), then those groups. A frame over its budget (by
-    FILM_FRAME_BYTES and FILM_BANK) is left out, changing nothing, and the
-    next one shows what it would have. FILMn.SND:
+    """FILMn.DAT: a film at 15 frames a second. For the TT, in TT low
+    resolution: each frame its palette when it changed (256 TT colours),
+    then a bit for each 16-pixel group of its 320x240 picture that looks
+    different from what is shown (by FILM_SAME), then those groups. For the
+    ST, the same in ST low: 320x200, the 16 colours chosen for the frame
+    (st_film_palette()) and the picture dithered onto them, and a group
+    redrawn where its colours on average differ from what is shown. A frame
+    over its budget (by FILM_FRAME_BYTES and FILM_BANK) is left out,
+    changing nothing, and the next one shows what it would have. FILMn.SND:
     its sound. ffmpeg decodes the films' Smacker; without it there are
     none."""
     ffmpeg = shutil.which('ffmpeg')
     if not ffmpeg:
         print('no ffmpeg: the films are left out')
         return
+    lines, planes = (200, 4) if ST else (240, 8)
+    frame_bytes, film_bank = (FILM_FRAME_BYTES_ST, FILM_BANK_ST) if ST else (FILM_FRAME_BYTES, FILM_BANK)
     for num in range(1, 6):
         src = os.path.join(folder, '%d.smk' % num)
         if not os.path.exists(src):
@@ -1607,10 +1661,11 @@ def write_films(out, folder):
         size = w * h + 1024
         proc = subprocess.Popen([ffmpeg, '-v', 'error', '-i', src, '-f', 'rawvideo', '-pix_fmt', 'pal8', '-'],
                                 stdout=subprocess.PIPE)
-        rows = np.arange(FILM_LINES) * h // FILM_LINES
+        rows = np.arange(lines) * h // lines
         recs = []
         prev_pal = None
-        shown = np.zeros((FILM_LINES, FILM_GROUPS * 16), np.uint8)
+        st_pal = None
+        shown = np.zeros((lines, FILM_GROUPS * 16), np.uint8)
         bank = FILM_LEAD
         k = 0
         while True:
@@ -1620,35 +1675,51 @@ def write_films(out, folder):
             k += 1
             if (k - 1) & 1:
                 continue            # 30 frames a second, shown at 15
-            idx = np.frombuffer(b, np.uint8, w * h).reshape(h, w)[rows, ::2]
+            src_idx = np.frombuffer(b, np.uint8, w * h).reshape(h, w)[rows]
             argb = np.frombuffer(b, '<u4', 256, w * h).astype(np.int64)
             rgb = np.stack([(argb >> 16) & 255, (argb >> 8) & 255, argb & 255], axis=1)
-            tt = (rgb * 15 + 127) // 255
-            pal = ((tt[:, 0] << 8) | (tt[:, 1] << 4) | tt[:, 2]).astype('>u2').tobytes()
-            # what is shown, through this frame's palette, against the frame
-            diff = np.abs(rgb[idx] - rgb[shown]).reshape(FILM_LINES, FILM_GROUPS, 16 * 3).sum(axis=2)
-            changed = diff >= FILM_SAME * 16 * 3 if recs else np.ones((FILM_LINES, FILM_GROUPS), bool)
+            if ST:
+                # each pair of pixels' colours, on the 16 chosen for the frame
+                img = (rgb[src_idx[:, ::2]] + rgb[src_idx[:, 1::2]]).astype(np.float32) / 2
+                st_pal = st_film_palette(img, st_pal)
+                idx = quant.Mapper(st_pal).dither(img)
+                pal = b''.join(be('H', rgb_word(c)) for c in st_pal)
+                # what is shown, in this frame's colours, against the frame:
+                # each group's colours on average, as the dither's speckle
+                # differs from frame to frame where the picture does not
+                pal_rgb = np.array(st_pal, np.float32)
+                means = img.reshape(lines, FILM_GROUPS, 16, 3).mean(axis=2)
+                diff = np.abs(pal_rgb[shown].reshape(lines, FILM_GROUPS, 16, 3).mean(axis=2) - means).sum(axis=2)
+                changed = diff >= FILM_SAME * 3 if recs else np.ones((lines, FILM_GROUPS), bool)
+            else:
+                idx = src_idx[:, ::2]
+                tt = (rgb * 15 + 127) // 255
+                pal = ((tt[:, 0] << 8) | (tt[:, 1] << 4) | tt[:, 2]).astype('>u2').tobytes()
+                # what is shown, through this frame's palette, against the frame
+                diff = np.abs(rgb[idx] - rgb[shown]).reshape(lines, FILM_GROUPS, 16 * 3).sum(axis=2)
+                changed = diff >= FILM_SAME * 16 * 3 if recs else np.ones((lines, FILM_GROUPS), bool)
             body = b''
             flags = 0
-            bank = min(bank + FILM_FRAME_BYTES, FILM_BANK)
-            if recs and 6 + (pal != prev_pal) * len(pal) + FILM_LINES * FILM_GROUPS // 8 + changed.sum() * 16 > bank:
+            bank = min(bank + frame_bytes, film_bank)
+            if recs and 6 + (pal != prev_pal) * len(pal) + lines * FILM_GROUPS // 8 + \
+                    changed.sum() * planes * 2 > bank:
                 changed[:] = False      # over the budget: the frame is left out
             elif pal != prev_pal:
                 body += pal
                 flags |= 1
                 prev_pal = pal
             shown[np.repeat(changed, 16, axis=1)] = idx[np.repeat(changed, 16, axis=1)]
-            groups = film_planes(shown)
+            groups = film_planes(shown, planes)
             body += np.packbits(changed.ravel()).tobytes() + groups[changed].tobytes()
             bank -= 6 + len(body)
             recs.append(be('IH', len(body), flags) + body)
         proc.wait()
-        data = b'OAF3' + be('HHH', len(recs), 15, FILM_LINES) + b''.join(recs)
+        data = (b'NHF1' if ST else b'OAF3') + be('HHH', len(recs), 15, lines) + b''.join(recs)
         open(os.path.join(out, 'FILM%d.DAT' % num), 'wb').write(data)
         # its sound, mono 22050 Hz from ffmpeg, then the converter's own resampling
         a = subprocess.run([ffmpeg, '-v', 'error', '-i', src, '-vn', '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],
                            stdout=subprocess.PIPE, check=True).stdout
-        snd = resample(np.frombuffer(a, '<i2').astype(np.int64), 22050, 12517, 256)
+        snd = resample(np.frombuffer(a, '<i2').astype(np.int64), 22050, STREAM_RATE, 256)
         open(os.path.join(out, 'FILM%d.SND' % num), 'wb').write(snd)
         print('FILM%d.DAT' % num, len(data), 'bytes,', len(recs), 'frames;', 'FILM%d.SND' % num, len(snd), 'bytes')
 
@@ -1689,9 +1760,9 @@ def main():
         args = args[1:]
     ta.ROOT = args[0]
     # the expansions beside the data, those OA_EXPANSIONS names (both unless
-    # it says); none for the ST
+    # it says)
     here = os.path.dirname(os.path.abspath(ta.ROOT))
-    want = os.environ.get('OA_EXPANSIONS', 'cc,bt').lower().split(',') if FULL_GAME else []
+    want = os.environ.get('OA_EXPANSIONS', 'cc,bt').lower().split(',')
     ta.OVER = [os.path.join(here, e) for e, _ in EXPANSIONS if e in want and os.path.isdir(os.path.join(here, e))]
     print('expansions', [os.path.basename(e) for e in ta.OVER])
     out = args[1]
@@ -1775,7 +1846,7 @@ def main():
             txt = txt[:-3]
         open(os.path.join(out, m.file.upper() + '.TXT'), 'wb').write(txt)
         nar = ta.path('camps/briefs/%s.wav' % m.ota.get('narration', '').lower())
-        open(os.path.join(out, m.file.upper() + '.SND'), 'wb').write(read_wav(nar, NARRATION_RATE) if nar else b'')
+        open(os.path.join(out, m.file.upper() + '.SND'), 'wb').write(read_wav(nar, STREAM_RATE) if nar else b'')
         g = ta.path('bitmaps/glamour/%s.pcx' % m.ota.get('glamour', '').lower())
         dst = os.path.join(out, m.file.upper() + '.IMG')
         if g:
@@ -1790,10 +1861,10 @@ def main():
                   os.path.join(out, 'BRIEFCOR.IMG'))
     tracks = []
     music = os.path.join(here, 'music')
-    if os.path.isdir(music) and not only and FULL_GAME:
+    if os.path.isdir(music) and not only:
         tracks = music_tracks(out, music)
     video = os.path.join(here, 'video')
-    if os.path.isdir(video) and not only and FULL_GAME:
+    if os.path.isdir(video) and not only:
         write_films(out, video)
     write_game(out, camps, worlds, tracks)
 

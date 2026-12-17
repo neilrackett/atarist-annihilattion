@@ -5,10 +5,11 @@
 
 /*
  * The films (see film.h). A frame of FILMn.DAT is its length (4 bytes) and
- * flags (2), then the palette when bit 0 is set (256 words), then a bit for
- * each 16-pixel group of the 320x240 picture, row by row, set for the
- * groups that change, then those groups, 16 bytes each (TT low's 8 plane
- * words). The file is read ahead into a ring, 1 MB before the first frame
+ * flags (2), then the palette when bit 0 is set (256 words; the ST's 16),
+ * then a bit for each 16-pixel group of the 320x240 picture (the ST's
+ * 320x200), row by row, set for the groups that change, then those groups,
+ * 16 bytes each (TT low's 8 plane words; the ST's 8 bytes, ST low's 4).
+ * The file is read ahead into a ring, 1 MB before the first frame
  * and then a chunk at a time while the film waits for a frame's time, so
  * that its quieter stretches pay for the busier ones; the frames are shown
  * against the 200 Hz clock while the sound plays through the mixer's
@@ -22,9 +23,12 @@
 #include "snd.h"
 #include "sys.h"
 
-#define FILM_LINES 240
+#define FILM_LINES TT_ST(240, 200)
 #define FILM_GROUPS 20
-#define FRAME_MAX (512 + FILM_LINES * FILM_GROUPS / 8 + FILM_LINES * FILM_GROUPS * 16 + 16)
+#define FILM_COLOURS TT_ST(256, 16)
+#define GROUP_BYTES TT_ST(16, 8)         /* a 16-pixel group's planes */
+#define FILM_MAGIC TT_ST("OAF3", "NHF1")
+#define FRAME_MAX (FILM_COLOURS * 2 + FILM_LINES * FILM_GROUPS / 8 + FILM_LINES * FILM_GROUPS * GROUP_BYTES + 16)
 #define CHUNK 8192L                  /* read at a time */
 #define RING_MAX (3072 * 1024L)      /* the most read ahead */
 #define RING_MIN (FRAME_MAX + 3 * CHUNK)
@@ -32,7 +36,7 @@
 #define FILM_LEAD (1024 * 1024L)     /* read before the first frame, as tools/convert.py counts on */
 
 /* Puts a frame's changed groups on the screen, a film line every step lines:
- * the bits run along the rows, a group's 16 bytes after another */
+ * the bits run along the rows, a group's bytes after another */
 static void apply(uint8_t* scr, const uint8_t* bits, const uint8_t* data, int step) {
     uint32_t* row = (uint32_t*)scr;
     const uint32_t* s = (const uint32_t*)data;
@@ -40,14 +44,25 @@ static void apply(uint8_t* scr, const uint8_t* bits, const uint8_t* data, int st
     for (i = 0; i < FILM_LINES * FILM_GROUPS / 8; i++) {
         uint8_t b = bits[i];
         int g;
+        if (!b) {
+            /* eight groups that stay as they are */
+            col += 8;
+            if (col >= FILM_GROUPS) {
+                col -= FILM_GROUPS;
+                row += step * LINE_BYTES / 4;
+            }
+            continue;
+        }
         for (g = 0; g < 8; g++, b <<= 1) {
             if (b & 0x80) {
-                uint32_t* d = row + col * 4;
+                uint32_t* d = row + col * (GROUP_BYTES / 4);
                 d[0] = s[0];
                 d[1] = s[1];
+#if TARGET_TT
                 d[2] = s[2];
                 d[3] = s[3];
-                s += 4;
+#endif
+                s += GROUP_BYTES / 4;
             }
             if (++col == FILM_GROUPS) {
                 col = 0;
@@ -120,15 +135,15 @@ int film_play(int n, int (*skip)(int shown)) {
     (void)Fseek(0, (short)ffh, 0);
     /* the ring in the larger memory, TT-RAM on a TT, with room for the
      * frame in one piece beside it */
-    tt = (long)Mxalloc(-1, 1);
-    st = (long)Mxalloc(-1, 0);
+    tt = (long)sys_largest(1);
+    st = (long)sys_largest(0);
     room = (tt > st ? tt : st) - RING_SPARE - FRAME_MAX;
     if (room > RING_MAX)
         room = RING_MAX;
     ring_size = (uint32_t)(room / CHUNK * CHUNK);
     ring = room >= RING_MIN ? sys_alloc_any((int32_t)ring_size) : 0;
     whole = sys_alloc_any(FRAME_MAX);
-    if (!ring || !whole || Fread((short)ffh, 10, head) != 10 || memcmp(head, "OAF3", 4) ||
+    if (!ring || !whole || Fread((short)ffh, 10, head) != 10 || memcmp(head, FILM_MAGIC, 4) ||
         !(step = sys_film_mode())) {
         sys_free(whole);
         sys_free(ring);
@@ -176,7 +191,7 @@ int film_play(int n, int (*skip)(int shown)) {
         p += 6;
         if (flags & 1) {
             sys_film_palette((const uint16_t*)p);
-            p += 512;
+            p += FILM_COLOURS * 2;
         }
         apply(sys_front, p, p + FILM_LINES * FILM_GROUPS / 8, step);
         film_stats.draw_ms += (long)(HZ200 - t) * 5;

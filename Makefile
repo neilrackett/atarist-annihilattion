@@ -27,14 +27,14 @@ else ifeq ($(TARGET),tt)
 CPU := -m68020-60 -mtune=68030
 DEFS :=
 PRG := dist/ANNIHILA/ANNIHILA.TOS
-MACHINE_SRC := src/tt.c src/film.c
+MACHINE_SRC := src/tt.c
 else
 $(error TARGET is tt or st)
 endif
 
 B := build/$(TARGET)
 CFLAGS := $(CPU) -O2 -fomit-frame-pointer -Wall -Wextra -Wno-unused-parameter -std=gnu99 $(DEFS)
-SRC := src/main.c src/game.c src/sim.c src/gfx.c src/data.c src/snd.c src/sprites.c src/sys.c $(MACHINE_SRC)
+SRC := src/main.c src/game.c src/sim.c src/gfx.c src/data.c src/snd.c src/sprites.c src/film.c src/sys.c $(MACHINE_SRC)
 HDR := $(wildcard src/*.h)
 OBJ := $(SRC:src/%.c=$(B)/%.o)
 

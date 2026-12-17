@@ -2881,6 +2881,11 @@ static int mission_start(int difficulty) {
     }
     for (i = 0; i < mission.nneed; i++)
         spr_load(mission.need[i]);
+#if TARGET_ST
+    /* the placed units' sounds too, so that they are not read in a battle */
+    for (i = 0; i < mission.nneed; i++)
+        spr_type_sounds(mission.need[i]);
+#endif
     return 1;
 }
 
@@ -2995,9 +3000,7 @@ int game_run(int difficulty) {
         game_sim_hz += HZ200 - t0;
         t0 = HZ200;
         spr_frame();
-#if FULL_GAME
         snd_music(sim_tick_count - sim_last_fight < TICKS * 5);
-#endif
         snd_update();
         draw_frame();
         game_draw_hz += HZ200 - t0;

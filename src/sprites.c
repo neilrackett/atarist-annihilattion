@@ -11,7 +11,8 @@
  * then its wreck's (0 for none), and the sprites. They are read into one
  * block of memory, shared out by a first-fit list of free runs: TOS keeps
  * only so many blocks of its own, so the game does not ask it for one a
- * sprite.
+ * sprite. On an ST the sounds' samples share the block too, but for the
+ * engine's own.
  */
 #include <string.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include "sprites.h"
 #include "gfx.h"
 #include "sim.h"
+#include "snd.h"
 #include "sys.h"
 
 typedef struct Free {
@@ -37,6 +39,9 @@ static uint16_t* pic[MAX_UNITTYPES];
 static uint32_t seen_blob[MAX_UNITTYPES], seen_pic[MAX_UNITTYPES];
 static uint32_t frame_no = 1;
 static const int16_t empty[4] = {0, 0, 0, 0};
+#if TARGET_ST
+static uint32_t seen_snd[MAX_SOUNDS];
+#endif
 
 static void* arena_alloc(int32_t n) {
     Free **pp, *f;
@@ -82,6 +87,16 @@ static void arena_free(void* p) {
 }
 
 void spr_close(void) {
+#if TARGET_ST
+    int i;
+    /* the sounds the block held, stopped where they play */
+    if (sounds.held)
+        for (i = SND_OWN; i < sounds.n; i++)
+            if (sounds.held[i]) {
+                snd_drop(i);
+                sounds.held[i] = 0;
+            }
+#endif
     if (fh >= 0)
         (void)Fclose((short)fh);
     fh = -1;
@@ -141,11 +156,12 @@ static void count_used(void) {
 
 /* Gives back the memory of what was seen longest ago, not in this frame:
  * first what nothing on the map needs (count_used()), then what is only
- * off the screen, to be read again when it comes into view */
+ * off the screen, to be read again when it comes into view. On an ST a
+ * sound heard longest ago, and not playing, may go first. */
 static int evict(void) {
     uint32_t oldest = 0xFFFFFFFFUL;
     int i, pass, best = -1, is_pic = 0;
-    for (pass = 0; pass < 2 && best < 0; pass++)
+    for (pass = 0; pass < 2 && best < 0; pass++) {
         for (i = 0; i < ntypes; i++) {
             if (blob[i] && used[i] == pass && seen_blob[i] < oldest && seen_blob[i] != frame_no) {
                 oldest = seen_blob[i];
@@ -158,8 +174,25 @@ static int evict(void) {
                 is_pic = 1;
             }
         }
+#if TARGET_ST
+        if (sounds.held)
+            for (i = SND_OWN; i < sounds.n; i++)
+                if (sounds.held[i] && seen_snd[i] < oldest && seen_snd[i] != frame_no && !snd_playing(i)) {
+                    oldest = seen_snd[i];
+                    best = i;
+                    is_pic = 2;
+                }
+#endif
+    }
     if (best < 0)
         return 0;
+#if TARGET_ST
+    if (is_pic == 2) {
+        arena_free((void*)sounds.held[best]);
+        sounds.held[best] = 0;
+        return 1;
+    }
+#endif
     /* what STDL made of the sprites for tints is made again, as another may
      * come where this was */
     gfx_forget_sprites();
@@ -246,6 +279,39 @@ const uint16_t* unit_pic(int type) {
     seen_pic[type] = frame_no;
     return pic[type];
 }
+
+#if TARGET_ST
+const int8_t* spr_sound(int id) {
+    int8_t* p;
+    if (!sounds.held || id < 0 || id >= sounds.n)
+        return 0;
+    if (!sounds.held[id]) {
+        if (id < SND_OWN || !arena || !sounds.len[id] || !(p = take((int32_t)sounds.len[id])))
+            return 0;
+        if (!sounds_read(id, p)) {
+            arena_free(p);
+            return 0;
+        }
+        sounds.held[id] = p;
+    }
+    seen_snd[id] = frame_no;
+    return sounds.held[id];
+}
+
+void spr_type_sounds(int type) {
+    const UnitType* t = &unittypes[type];
+    int i;
+    spr_sound(t->snd_select);
+    spr_sound(t->snd_ok);
+    for (i = 0; i < 5; i++) {
+        int w = i < 3 ? t->weapon[i] : i == 3 ? t->explode : t->selfd;
+        if (w >= 0 && w < nweapons) {
+            spr_sound(weapons[w].snd_start);
+            spr_sound(weapons[w].snd_hit);
+        }
+    }
+}
+#endif
 
 int spr_stats(int32_t* used, int32_t* size) {
     int i, n = 0;

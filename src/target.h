@@ -8,8 +8,8 @@
  * AnnihilaTTion (ANNIHILA.TOS) for the TT, which a Falcon runs too, and
  * Total NihiliST (NIHILIST.TOS) for the ST, the STE and the Mega STE, built
  * with TARGET_ST set (make TARGET=st). The TT's shows the battlefield at
- * TA's own scale on 640x480; the ST's at half that on 320x200, and plays
- * the demo alone.
+ * TA's own scale on 640x480; the ST's at half that on 320x200. Both play
+ * the demo, or the full game with its expansions.
  */
 #ifndef TARGET_H
 #define TARGET_H
@@ -18,10 +18,6 @@
 #define TARGET_ST 0
 #endif
 #define TARGET_TT (!TARGET_ST)
-
-/* The full game's campaigns, its expansions' and skirmishes, its films and
- * the CD's music: the TT's alone, as an ST has the room for the demo only */
-#define FULL_GAME TARGET_TT
 
 /* A value for each target: the TT's, then the ST's */
 #if TARGET_ST

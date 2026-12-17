@@ -5,6 +5,7 @@
 # build.sh [INSTALLER]
 # build.sh --full [DISC1 DISC2]
 # build.sh --st [INSTALLER]
+# build.sh --st --full [DISC1 DISC2]
 #
 # Builds AnnihilaTTion into dist/ANNIHILA, the folder to copy to the TT:
 # ANNIHILA.TOS and, in its DATA folder, the converted game data. Without
@@ -37,10 +38,11 @@
 #   3. Compiles ANNIHILA.TOS, and copies it into dist/full/ANNIHILA, beside
 #      its DATA.
 #
-# With --st, it builds Total NihiliST, the demo on the Atari ST, STE and Mega
-# STE, into dist/NIHILIST, the folder to copy to the ST: NIHILIST.TOS,
+# With --st, it builds Total NihiliST, the same for the Atari ST, STE and
+# Mega STE, into dist/NIHILIST, the folder to copy to the ST: NIHILIST.TOS,
 # compiled for the 68000 (make TARGET=st), and the demo's data converted
-# for it (convert.py --st), each step as for the TT.
+# for it (convert.py --st), each step as for the TT. With --full as well,
+# the full game's and its expansions', into dist/full/NIHILIST.
 #
 # Stops at the first step that fails. Needs python3 with numpy and Pillow.
 set -euo pipefail
@@ -49,14 +51,15 @@ REPO=$HERE
 FULL=
 ST=
 TARGET=tt PROGRAM=ANNIHILA.TOS COMPUTER=TT
-if [ "${1:-}" = --full ]; then
-  FULL=1
+while [ "${1:-}" = --full ] || [ "${1:-}" = --st ]; do
+  if [ "$1" = --full ]; then
+    FULL=1
+  else
+    ST=1
+    TARGET=st PROGRAM=NIHILIST.TOS COMPUTER=ST
+  fi
   shift
-elif [ "${1:-}" = --st ]; then
-  ST=1
-  TARGET=st PROGRAM=NIHILIST.TOS COMPUTER=ST
-  shift
-fi
+done
 
 # the first CUE sheet, or else image, in a folder of tmp/disks named like $1
 find_disc() {
@@ -69,9 +72,9 @@ find_disc() {
 
 if [ -n "$FULL" ]; then
   SRC=$REPO/tmp/ta-full
-  OUT=$REPO/dist/full/ANNIHILA
-  PREVIEWS=$REPO/build/previews-full
-  WHAT="the full game's data (about half an hour)"
+  OUT=$REPO/dist/full/${PROGRAM%.TOS}
+  PREVIEWS=$REPO/build/previews-full${ST:+-st}
+  WHAT="the full game's data${ST:+ for the ST} (about half an hour)"
   if [ ! -d "$SRC/data/maps" ]; then
     DISC1=${1:-$(find_disc DISK1)}
     DISC2=${2:-$(find_disc DISK2)}
@@ -130,7 +133,7 @@ else
   STCMD_NO_TTY=1 STCMD_QUIET=1 stcmd make TARGET=$TARGET
 fi
 if [ -n "$FULL" ]; then
-  cp "$REPO/dist/ANNIHILA/ANNIHILA.TOS" "$OUT/ANNIHILA.TOS"
+  cp "$REPO/dist/${PROGRAM%.TOS}/$PROGRAM" "$OUT/$PROGRAM"
 fi
 echo
 echo "Done: copy $OUT to the $COMPUTER's hard disk (for example as C:\\${OUT##*/}) and run $PROGRAM in it."

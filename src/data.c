@@ -57,11 +57,9 @@ long data_open(const char* name) {
     return Fopen(path(name), 0);
 }
 
-#if FULL_GAME
 long data_create(const char* name) {
     return Fcreate(path(name), 0);
 }
-#endif
 
 #if TARGET_TT
 #define BOUNCE 8192L                 /* read through ST-RAM at a time */
@@ -348,10 +346,10 @@ int load_panel(int n, int side, uint8_t* screen) {
     return 1;
 }
 
+#if TARGET_TT
 /* SOUNDS.DAT in ST-RAM, though only the mixer reads it: TT-RAM is the units'
  * sprites', which are read far more. The TT's 6258 Hz sounds stay so on any
- * machine, a Falcon too: the mixer plays each sample twice. The ST's are
- * all 6258 Hz, the rate its mixer plays at. */
+ * machine, a Falcon too: the mixer plays each sample twice. */
 int load_sounds(int samples) {
     /* the whole file, or its head first to know how many records follow */
     uint8_t* f = load_part("SOUNDS.DAT", samples ? -1 : 6, 0, samples);
@@ -371,23 +369,14 @@ int load_sounds(int samples) {
     }
     sounds.ofs = sys_alloc_any(n * 4L);
     sounds.len = sys_alloc_any(n * 4L);
-#if TARGET_TT
     sounds.rate = sys_alloc_any(n + 2L);
     if (!sounds.ofs || !sounds.len || !sounds.rate)
-#else
-    sounds.ym = sys_alloc_any(n + 2L);
-    if (!sounds.ofs || !sounds.len || !sounds.ym)
-#endif
         return no_room("SOUNDS.DAT");
     p = f + 6;
     for (i = 0; i < n; i++, p += 12) {
         sounds.ofs[i] = rd32(p);
         sounds.len[i] = rd32(p + 4);
-#if TARGET_TT
         sounds.rate[i] = (uint8_t)rd16(p + 8);
-#else
-        sounds.ym[i] = (uint8_t)rd16(p + 10);
-#endif
     }
     if (samples)
         sounds.data = (int8_t*)p;
@@ -396,6 +385,80 @@ int load_sounds(int samples) {
     sounds.n = n;
     return 1;
 }
+#else
+/* The ST's sounds are all 6258 Hz, the rate its mixer plays at. Its 4 MB
+ * would hold the full game's sounds or its largest maps, not both: it reads
+ * the engine's own here, and the rest as they are wanted, into the units'
+ * sprites' block (sprites.c), the file kept open for them. */
+static long sounds_fh = -1;
+static int32_t sounds_at; /* where the samples start in the file */
+
+int load_sounds(int samples) {
+    long size;
+    uint8_t head[6];
+    uint8_t *f, *own;
+    const uint8_t* p;
+    int32_t own_bytes = 0;
+    int i, n;
+    long fh = open_sized("SOUNDS.DAT", &size);
+    if (fh < 0)
+        return 0;
+    if (Fread((short)fh, 6, head) != 6 || memcmp(head, "OAS2", 4) || rd16(head + 4) > MAX_SOUNDS) {
+        (void)Fclose((short)fh);
+        return wrong_version("SOUNDS.DAT");
+    }
+    n = rd16(head + 4);
+    sounds_at = 6 + n * 12L;
+    f = sys_alloc_any(n * 12L);
+    sounds.ofs = sys_alloc_any(n * 4L);
+    sounds.len = sys_alloc_any(n * 4L);
+    sounds.ym = sys_alloc_any(n + 2L);
+    if (!f || !sounds.ofs || !sounds.len || !sounds.ym) {
+        (void)Fclose((short)fh);
+        return no_room("SOUNDS.DAT");
+    }
+    if (Fread((short)fh, n * 12L, f) != n * 12L) {
+        (void)Fclose((short)fh);
+        sprintf(err, "can't read SOUNDS.DAT");
+        return 0;
+    }
+    for (i = 0, p = f; i < n; i++, p += 12) {
+        sounds.ofs[i] = rd32(p);
+        sounds.len[i] = rd32(p + 4);
+        sounds.ym[i] = (uint8_t)rd16(p + 10);
+    }
+    sys_free(f);
+    sounds.n = n;
+    if (!samples) {
+        (void)Fclose((short)fh);
+        return 1;
+    }
+    sounds_fh = fh;
+    sounds.held = sys_alloc_any(n * (int32_t)sizeof(int8_t*));
+    if (!sounds.held)
+        return no_room("SOUNDS.DAT");
+    memset(sounds.held, 0, n * sizeof(int8_t*));
+    for (i = 0; i < SND_OWN && i < n; i++)
+        own_bytes += (int32_t)sounds.len[i];
+    own = sys_alloc_st(own_bytes + 2);
+    if (!own)
+        return no_room("SOUNDS.DAT");
+    for (i = 0; i < SND_OWN && i < n; i++) {
+        if (!sounds_read(i, (int8_t*)own)) {
+            sprintf(err, "can't read SOUNDS.DAT");
+            return 0;
+        }
+        sounds.held[i] = (const int8_t*)own;
+        own += sounds.len[i];
+    }
+    return 1;
+}
+
+int sounds_read(int id, int8_t* dst) {
+    long at = sounds_at + (long)sounds.ofs[id], n = (long)sounds.len[id];
+    return sounds_fh >= 0 && Fseek(at, (short)sounds_fh, 0) == at && Fread((short)sounds_fh, n, dst) == n;
+}
+#endif
 
 void free_mission(void) {
     int i;
@@ -449,9 +512,7 @@ int load_mission(int n) {
     p += 40;
     for (i = 0; i < mission.ncond; i++, p += 10)
         memcpy(&mission.cond[i], p, 10);
-#if FULL_GAME
     mission.skirmish = 0;
-#endif
     mission.need = (uint16_t*)p;
     p += mission.nneed * 2;
     mission.allowed = p;

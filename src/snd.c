@@ -29,6 +29,7 @@
 #include <stdl/stdl.h>
 #endif
 #include "data.h"
+#include "sprites.h"
 #include "sys.h"
 
 #define RATE TT_ST(12517, 6258)    /* the DMA's rate; on an ST every sound's */
@@ -40,9 +41,7 @@
 #define STREAM_READ 8192L /* bytes read from its file at a time */
 
 int snd_enabled = 1;
-#if FULL_GAME
 int snd_music_on = 1;
-#endif
 
 typedef struct {
     const int8_t* p;
@@ -68,12 +67,10 @@ static long sfh = -1;
 static int32_t s_read, s_written; /* the stream's samples taken and read in, from its start */
 static int s_eof;
 
-#if FULL_GAME
 /* the music: which track plays, whether the loud ones are wanted, and
  * whether its files are missing; it plays at half volume */
 static int music_track = -1, music_battle, music_missing, s_half_volume;
 static uint32_t calm_since;
-#endif
 
 /* The channel of n to play a sound on (busy while left > 0): a free one,
  * else the one playing what matters least (prio), the oldest of those; -1
@@ -224,10 +221,22 @@ void snd_play(int id, int prio) {
         return;
     }
 #endif
+#if TARGET_TT
     if (!ring || !sounds.data || (pick = pick_chan(ch, NCHAN, id, prio)) < 0)
         return;
     c = &ch[pick];
     c->p = sounds.data + sounds.ofs[id];
+#else
+    {
+        /* the engine's own held, the rest read as they are wanted */
+        const int8_t* p;
+        if (!ring || (pick = pick_chan(ch, NCHAN, id, prio)) < 0 ||
+            !(p = id < SND_OWN ? sounds.held[id] : spr_sound(id)))
+            return;
+        c = &ch[pick];
+        c->p = p;
+    }
+#endif
     c->left = (int32_t)sounds.len[id];
 #if TARGET_TT
     c->half = !sounds.rate[id];
@@ -237,6 +246,23 @@ void snd_play(int id, int prio) {
     c->id = (int16_t)id;
     c->start = HZ200;
 }
+
+#if TARGET_ST
+int snd_playing(int id) {
+    int i;
+    for (i = 0; i < NCHAN; i++)
+        if (ch[i].left > 0 && ch[i].id == id)
+            return 1;
+    return 0;
+}
+
+void snd_drop(int id) {
+    int i;
+    for (i = 0; i < NCHAN; i++)
+        if (ch[i].id == id)
+            ch[i].left = 0;
+}
+#endif
 
 /* Reads more of the stream's file when its ring has room */
 static void stream_read(void) {
@@ -257,9 +283,7 @@ int snd_stream_file(const char* name) {
     if (sfh < 0)
         return 0;
     s_eof = 0;
-#if FULL_GAME
     s_half_volume = 0;
-#endif
     stream_read();
     return 1;
 }
@@ -551,12 +575,9 @@ void snd_stop(void) {
     for (i = 0; i < NCHAN; i++)
         ch[i].left = 0;
     stream_close();
-#if FULL_GAME
     music_track = -1;
-#endif
 }
 
-#if FULL_GAME
 /* A track of a kind, other than the one that played, chosen at random */
 static int pick_track(int kind) {
     static uint32_t seed = 7;
@@ -600,4 +621,3 @@ void snd_music(int battle) {
         music_missing = 1;
     }
 }
-#endif

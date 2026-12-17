@@ -1,0 +1,44 @@
+# Copyright (C) 2026 Neil Rackett
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The full game's menus on the ST, with both expansions (MACHINE=megaste
+# DATA=dist/full/NIHILIST tools/test_hatari.sh): the title, the campaigns
+# by game, Battle Tactics' first campaign (every mission open), the Arm
+# campaign's missions and the first one's briefing
+menu
+wait 5
+shot M1
+mouse 93 168 0
+wait 2
+mouse 93 168 1
+wait 1
+mouse 93 168 0
+wait 10
+shot M2
+mouse 190 45 0
+wait 2
+mouse 190 45 1
+wait 1
+mouse 190 45 0
+wait 10
+shot M3
+mouse 220 182 0
+wait 2
+mouse 220 182 1
+wait 1
+mouse 220 182 0
+wait 10
+mouse 40 45 0
+wait 2
+mouse 40 45 1
+wait 1
+mouse 40 45 0
+wait 10
+shot M4
+mouse 40 35 0
+wait 2
+mouse 40 35 1
+wait 1
+mouse 40 35 0
+wait 30
+shot M5
+quit

@@ -50,7 +50,6 @@ int snd_stream_busy(void);
 /// Call it once a frame; the ring holds about 0.65 seconds.
 void snd_update(void);
 
-#if FULL_GAME
 /// Plays the CD's music in a mission: calm tracks, or loud ones while
 /// there is fighting, each to its end and then another of the kind wanted.
 /// Does nothing when the data has no music.
@@ -58,7 +57,20 @@ void snd_update(void);
 /// @param battle nonzero while the player's units fight
 void snd_music(int battle);
 
+#if TARGET_ST
+/// Tells whether a sound plays on a channel, so that the memory its samples
+/// are in may not be given up.
+///
+/// @param id the sound
+/// @return nonzero while it plays
+int snd_playing(int id);
+
+/// Stops a sound wherever it plays, as its samples are given up.
+///
+/// @param id the sound
+void snd_drop(int id);
 #endif
+
 /// Stops the effects and the stream.
 void snd_stop(void);
 
@@ -67,8 +79,6 @@ void snd_stop(void);
 void snd_silence(void);
 
 extern int snd_enabled; ///< 0 when the player turned sound off
-#if FULL_GAME
 extern int snd_music_on; ///< 0 when the player turned the music off
-#endif
 
 #endif

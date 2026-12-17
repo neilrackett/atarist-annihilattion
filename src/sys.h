@@ -150,24 +150,35 @@ int32_t sys_sound_pos(void);
 /// Stops DMA sound.
 void sys_sound_stop(void);
 
-#if TARGET_TT
-/// Shows the films' mode, 256 colours in 8 interleaved planes on the front
-/// screen, cleared to black: TT low resolution (320x480), or the same on a
-/// Falcon's VGA monitor; on a Falcon's RGB monitor or TV, 320x240. It is set
-/// here, not through STDL, and put back by sys_film_end().
+/// Shows the films' mode on the front screen, cleared to black: on a TT 256
+/// colours in 8 interleaved planes, TT low resolution (320x480), or the
+/// same on a Falcon's VGA monitor; on a Falcon's RGB monitor or TV,
+/// 320x240. It is set here, not through STDL, and put back by
+/// sys_film_end(). An ST shows its films in its own mode, 320x200 in 16
+/// colours.
 ///
 /// @return the screen's lines for each of a film's: 2 in 320x480, 1 in
-/// 320x240; 0 when the mode cannot be set
+/// 320x240 or 320x200; 0 when the mode cannot be set
 int sys_film_mode(void);
 
-/// Sets the films' 256 colours.
+/// Sets the films' colours, at once.
 ///
-/// @param pal 256 colours, 4 bits a gun: 0x0RGB; null for black
+/// @param pal 256 colours on a TT, 16 on an ST, 4 bits a gun: 0x0RGB; null
+/// for black
 void sys_film_palette(const uint16_t* pal);
 
-/// Goes back from the films' mode to 640x480 in 16 colours, black.
+/// Goes back from the films' mode to the game's, its screens black.
 void sys_film_end(void);
-#else
+
+#if TARGET_ST
+/// Tells whether the machine had the memory the game needs when it started:
+/// sys_init() asks for the demo's, and the game the full game's once it
+/// knows that is what the data holds.
+///
+/// @param full nonzero for the full game's needs, 0 for the demo's
+/// @return the words for sys_sorry() when it had too little, or null
+const char* sys_short_of_memory(int full);
+
 /// Describes the machine, for the test log.
 ///
 /// @return whether it is a Mega STE and at what speed, and whether it has a

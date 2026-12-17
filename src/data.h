@@ -221,8 +221,11 @@ enum {
     SND_WARNING,
     SND_NANO,
     SND_VICTORY,
-    SND_XPLOBLD
+    SND_XPLOBLD,
+    SND_OWN /* the sounds the engine plays by number: on an ST, always held */
 };
+
+#define MAX_SOUNDS 512 /* SOUNDS.DAT's records, at most */
 
 /* WORLDn.DAT: what a world's colours change */
 typedef struct {
@@ -328,9 +331,7 @@ typedef struct {
     char name[40];
     int w, h, tw, th, ntiles, sealevel, mw, mh, nftypes, nfeat, ncond;
     int minwind, maxwind, nschema, tidal, world, side, nneed;
-#if FULL_GAME
     int skirmish; /* set by the game for a skirmish: the computer builds its base */
-#endif
     Condition cond[8];
     uint16_t* need; /* the unit types its layouts place */
     const uint8_t* allowed; /* a bit each unit type the player may build, the first type's bit 7 */
@@ -372,12 +373,16 @@ enum {
 };
 typedef struct {
     int n;
-    int8_t* data; /* ST-RAM; none on a plain ST */
     uint32_t *ofs, *len;
 #if TARGET_TT
+    int8_t* data;  /* ST-RAM */
     uint8_t* rate; /* 0 6258 Hz, 1 12517 Hz */
 #else
     uint8_t* ym; /* each sound's YM_ kind: all the ST's are 6258 Hz */
+    /* each sound's samples where they are held: the engine's own (SND_OWN)
+     * from the start, the rest while the units' sprites' block keeps them
+     * (sprites.c); null on a plain ST, which plays none */
+    const int8_t** held;
 #endif
 } Sounds;
 
@@ -401,13 +406,11 @@ extern Mission mission;
 /// @return its handle, or a negative GEMDOS error
 long data_open(const char* name);
 
-#if FULL_GAME
 /// Creates or empties a file in the data's folder, to write.
 ///
 /// @param name the file, such as "PROGRESS.DAT"
 /// @return its handle, or a negative GEMDOS error
 long data_create(const char* name);
-#endif
 
 /// Reads from a file, as Fread() does. On a TT, the disk's DMA reaches only
 /// ST-RAM, so a driver copies what is bound for TT-RAM itself: older
@@ -449,13 +452,24 @@ int load_common(void);
 
 /// Loads SOUNDS.DAT: its records, and the samples when asked for, in
 /// ST-RAM, though only the mixer reads them: on a TT, TT-RAM is the units'
-/// sprites', which are read far more. A plain ST, which has no DMA sound,
-/// reads the records alone: they say which YM effect plays in each sound's
-/// place.
+/// sprites', which are read far more. An ST has too little memory for the
+/// full game's: it reads the engine's own (SND_OWN) and keeps the file open
+/// for the rest, which are read as they are wanted (sounds_read()). A
+/// plain ST, which has no DMA sound, reads the records alone: they say
+/// which YM effect plays in each sound's place.
 ///
 /// @param samples nonzero for the samples too, for DMA sound
 /// @return 1 when loaded, 0 when not
 int load_sounds(int samples);
+
+#if TARGET_ST
+/// Reads a sound's samples from SOUNDS.DAT, kept open by load_sounds().
+///
+/// @param id the sound
+/// @param[out] dst sounds.len[id] bytes
+/// @return 1 when read, 0 when not
+int sounds_read(int id, int8_t* dst);
+#endif
 
 /// Loads a world's palette, effects, cursors and titles, freeing the one
 /// loaded before (nothing when it is loaded already).

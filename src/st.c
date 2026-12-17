@@ -6,8 +6,8 @@
 /*
  * The ST's side of the machine (see sys.h; sys.c holds what both targets
  * share): the memory check, ST low resolution in 16 colours, memory, which
- * is all ST-RAM, and the text in the ST's own 6x6 font, from its ROM
- * through Line-A.
+ * is all ST-RAM, the text in the ST's own 6x6 font, from its ROM through
+ * Line-A, and the films, which play in ST low too.
  */
 #include <stdio.h>
 #include <string.h>
@@ -16,10 +16,12 @@
 #include "sys_stdl.h"
 
 /* The memory the game needs beside STDL's screens, in kilobytes: the
- * most a mission takes (mission 3, 1515K with the sounds and the sprite
- * cache's least, as measured), with room to spare. A 4 MB machine has
- * 3.2 MB free. */
-#define NEED_KB 1600
+ * most a mission takes with the sprite cache's least, as measured, with
+ * room to spare: the demo's (its third mission, 1180K) and the full
+ * game's (The Core Contingency's first, on a 480x480 map, 2340K). A 4 MB
+ * machine has 3.2 MB free. */
+#define NEED_KB 1300
+#define FULL_NEED_KB 2450
 
 /* The memory STDL takes when it starts, in kilobytes: its screens, as
  * measured */
@@ -111,6 +113,32 @@ static void make_font(void) {
     }
 }
 
+/* ------------------------------------------------------------ the films */
+
+/* The films play in ST low itself, on the front page */
+int sys_film_mode(void) {
+    memset(sys_front, 0, SCREEN_BYTES);
+    STDL_WaitVBL();
+    sys_colours(0);
+    return 1;
+}
+
+void sys_film_palette(const uint16_t* pal) {
+    sys_colours(pal);
+}
+
+void sys_film_end(void) {
+    int i;
+    uint16_t pal[16];
+    STDL_WaitVBL();
+    sys_colours(0);
+    for (i = 0; i < NSCREENS; i++)
+        memset(sys_screens[i], 0, SCREEN_BYTES);
+    /* the colours as they were, which the next sys_set_palette() replaces */
+    sys_get_palette(pal);
+    sys_colours(pal);
+}
+
 /* ------------------------------------------------------------ the machine */
 
 const char* sys_machine(void) {
@@ -121,11 +149,22 @@ const char* sys_machine(void) {
     return s;
 }
 
+/* The memory free when the program started */
+static long free_at_start;
+
+const char* sys_short_of_memory(int full) {
+    static char why[48];
+    int need_kb = (full ? FULL_NEED_KB : NEED_KB) + SCREENS_KB;
+    if (free_at_start >= (long)need_kb * 1024)
+        return 0;
+    sprintf(why, "needs %dK of free RAM%s", need_kb, full ? " for the full game" : "");
+    return why;
+}
+
 int sys_init(void) {
-    int need_kb = NEED_KB + SCREENS_KB;
-    if ((long)Malloc(-1) < (long)need_kb * 1024) {
-        char why[40];
-        sprintf(why, "needs %dK of free RAM", need_kb);
+    const char* why;
+    free_at_start = (long)Malloc(-1);
+    if ((why = sys_short_of_memory(0)) != 0) {
         sys_sorry(why);
         return 0;
     }

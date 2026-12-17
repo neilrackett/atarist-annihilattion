@@ -170,9 +170,7 @@ extern Feature feats[MAX_FEATS];
 extern int nfeats;
 extern int32_t feat_version; /* goes up whenever a feature appears or goes */
 extern int32_t sim_tick_count;
-#if FULL_GAME
 extern int32_t sim_last_fight; /* the tick a unit of the player's last fought, for the music */
-#endif
 extern int sim_result; /* 0 playing, 1 won, -1 lost */
 extern int wind_now;   /* energy a second a wind generator gives, before its cap */
 extern int unit_hi;    /* every living unit's index is below this */

@@ -23,9 +23,7 @@ Feature feats[MAX_FEATS];
 int nfeats;
 int32_t feat_version;
 int32_t sim_tick_count;
-#if FULL_GAME
 int32_t sim_last_fight = -10000;
-#endif
 int sim_result;
 int wind_now;
 int unit_hi;
@@ -1202,10 +1200,8 @@ static void damage_unit(int idx, int dmg, int attacker, int paralyze) {
         u->hp -= dmg;
     }
     u->attacked = sim_tick_count;
-#if FULL_GAME
     if (u->owner == PLAYER || (attacker >= 0 && units[attacker].owner == PLAYER))
         sim_last_fight = sim_tick_count;
-#endif
     if (attacker >= 0 && units[attacker].alive && units[attacker].owner != u->owner)
         u->attacker = (int16_t)attacker;
     if (u->norders && u->order[0].kind == O_WAITATTACK)
@@ -2536,7 +2532,6 @@ static struct {
 } ai;
 static int difficulty_level;
 
-#if FULL_GAME
 static int enemy_builders(void) {
     int i, n = 0;
     for (i = 0; i < unit_hi; i++)
@@ -2546,7 +2541,6 @@ static int enemy_builders(void) {
     return n;
 }
 
-#endif
 /* Idle Core factories build, as TA's computer player would, from three minutes in */
 static void computer_build(void) {
     int i;
@@ -2566,7 +2560,6 @@ static void computer_build(void) {
         pick = t->build[rand16() % t->nbuild];
         for (k = 0; k < 4 && !(unittypes[pick].flags & UF_ARMED); k++)
             pick = t->build[rand16() % t->nbuild];
-#if FULL_GAME
         /* a skirmish's computer keeps a few builders for its base */
         if (enemy_builders() < ai.builders) {
             for (k = 0; k < t->nbuild; k++)
@@ -2576,7 +2569,6 @@ static void computer_build(void) {
                     break;
                 }
         }
-#endif
         if (pick < 0 || players[ENEMY].metal < (int32_t)unittypes[pick].metalcost << 7)
             continue;
         u->fq_type[0] = (uint16_t)pick;
@@ -2584,7 +2576,6 @@ static void computer_build(void) {
     }
 }
 
-#if FULL_GAME
 /* ------------------------------------------------------------ a skirmish's base */
 
 /* What a skirmish's computer builds, by what each building does */
@@ -2756,7 +2747,6 @@ static void computer_base(void) {
     }
 }
 
-#endif
 /* A Core unit a factory built that has nothing to do: it joins the next wave */
 static int idle_raider(const Unit* u) {
     const UnitType* t = &unittypes[u->type];
@@ -2791,9 +2781,7 @@ static void computer_nukes(void) {
 static void computer_step(void) {
     int i, n = 0, cx = 0, cz = 0, best = -1, bestd = 1 << 30;
     computer_build();
-#if FULL_GAME
     computer_base();
-#endif
     computer_nukes();
     if (sim_tick_count < next_wave)
         return;
@@ -3067,23 +3055,16 @@ int sim_start(int schema) {
     path_rr = 0;
     sr.u = -1;
     sim_tick_count = 0;
-#if FULL_GAME
     sim_last_fight = -10000;
-#endif
     sim_result = 0;
     had_commander = 0;
     next_wave = TICKS * 60;
     difficulty_level = schema < 3 ? schema : 1;
-#if FULL_GAME
     ai.base = mission.skirmish;
     ai.build_gap = mission.skirmish ? 6 - difficulty_level * 2 : 40 - difficulty_level * 12;
     ai.builders = mission.skirmish ? 3 : 0;
     next_build = TICKS * (mission.skirmish ? 10 : 180);
     next_base = 0;
-#else
-    ai.build_gap = 40 - difficulty_level * 12;
-    next_build = TICKS * 180;
-#endif
     last_warning = -1000;
     sim_message_tick = -1000;
     bw = (mission.w * 16 + BUCKET - 1) / BUCKET;

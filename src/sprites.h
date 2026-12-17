@@ -8,7 +8,10 @@
  * WORLDn.SPR as they are needed. The full game has too many unit types to
  * hold all of them, and an ST too little memory for the demo's, so they
  * share one block of memory: when it is full, the types seen longest ago
- * that no unit or wreck on the battlefield needs make room.
+ * that no unit or wreck on the battlefield needs make room. On an ST the
+ * sounds share it too, but for the engine's own, read from SOUNDS.DAT when
+ * they are first wanted: the full game's take a megabyte, and its largest
+ * maps leave less than that beside the sprites.
  */
 #ifndef SPRITES_H
 #define SPRITES_H
@@ -55,6 +58,21 @@ const int16_t* unit_wreck(int type);
 /// @return PIC pixels square (data.h) in four planes, or null when it
 /// cannot be read
 const uint16_t* unit_pic(int type);
+
+#if TARGET_ST
+/// Holds a sound's samples, reading them into the block when needed.
+///
+/// @param id the sound
+/// @return its samples (sounds.len[id] of them), or null when there is no
+/// room, no block, or no DMA sound to play them
+const int8_t* spr_sound(int id);
+
+/// Reads a unit type's sounds into the block, its weapons' too: those of
+/// the units a mission places, as it starts.
+///
+/// @param type the unit type
+void spr_type_sounds(int type);
+#endif
 
 /// Tells how much of the block is in use, for tests.
 ///

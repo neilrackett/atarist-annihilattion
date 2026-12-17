@@ -7,17 +7,21 @@
 # Runs a test script on each of the full game's missions and skirmish maps
 # in turn, the expansions' too (all of them, or those named, such as ac05
 # cc12 cc001 bt042 sk01), headless in Hatari as
-# test_hatari.sh does, with the game in dist/full/ANNIHILA: the script's
+# test_hatari.sh does, with the game in dist/full/ANNIHILA, or for an ST
+# (MACHINE=megaste, ste or st) dist/full/NIHILIST: the script's
 # word MISSION becomes the mission's name. Each run is
 # tmp/runs/NAME_MISSION, NAME the script's; a line a mission says how it
 # ended.
 #
-# Environment: as test_hatari.sh; DATA defaults to dist/full/ANNIHILA, and
-# SECS (the seconds a run may take) to 300.
+# Environment: as test_hatari.sh; DATA defaults to the full game's folder
+# for the machine, and SECS (the seconds a run may take) to 300.
 set -u
 SCRIPT=$1; shift
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-DATA=${DATA:-$HERE/dist/full/ANNIHILA}
+case "${MACHINE:-tt}" in
+  megaste | ste | st) DATA=${DATA:-$HERE/dist/full/NIHILIST} ;;
+  *) DATA=${DATA:-$HERE/dist/full/ANNIHILA} ;;
+esac
 NAME=$(basename "$SCRIPT" .txt)
 MISSIONS=("$@")
 if [ ${#MISSIONS[@]} -eq 0 ]; then
