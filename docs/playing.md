@@ -2,7 +2,8 @@
 
 AnnihilaTTion plays whichever data you give it: the free demo's, or the full
 game's, converted from your own CDs, with its two expansions' if you have
-them too ([building](building.md)).
+them too ([building](building.md)). Total NihiliST plays the same on an
+ST, in ST low resolution: what differs is in [Total NihiliST](st.md).
 
 ## What it plays
 

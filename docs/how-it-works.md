@@ -7,7 +7,7 @@ expansions' from theirs when they are there. They all convert to the same
 files, so one program plays them all.
 
 The same source and converter make both its programs: AnnihilaTTion for the
-TT, and Total NihiliST for the Atari ST, which plays the demo at half the
+TT, and Total NihiliST for the Atari ST, which plays the same at half the
 TT's scale: what differs is in [Total NihiliST](st.md). This page describes
 the TT's.
 
@@ -28,10 +28,10 @@ OTA and GUI text, GAF pictures, 3DO models, TNT maps) and writes, into the
 | `WORLD1.SPR` ... | every unit's sprites, wreck and build picture in a world's colours |
 | `PANEL1A.DAT`, `PANEL1C.DAT` ... | the panels round the battlefield and the order buttons, Arm's and Core's, in a world's colours |
 | `AC01.DAT` ... `CC001.DAT` ... `BT001.DAT` ... `SK01.DAT` ... | a mission's or a skirmish's map tiles, heights, metal, features, objectives, scripts, placed units and the units the player may build: the original's named after their maps, The Core Contingency's and Battle Tactics' numbered, as their maps' names are long |
-| `AC01.TXT`, `AC01.SND`, `AC01.IMG` ... | its briefing's text, its narration at 12517 Hz and its loading picture |
+| `AC01.TXT`, `AC01.SND`, `AC01.IMG` ... | its briefing's text, its narration at 12517 Hz (the ST's 6258 Hz) and its loading picture |
 | `TITLE.IMG`, `SINGLE.IMG`, `BRIEFARM.IMG`, `BRIEFCOR.IMG` | full-screen pictures with their own palettes |
-| `MUSIC02.SND` ... | the full game's music, from the CD's audio tracks, at 12517 Hz |
-| `FILM1.DAT`, `FILM1.SND` ... | the full game's films, and their sound |
+| `MUSIC02.SND` ... | the full game's music, from the CD's audio tracks, at 12517 Hz (the ST's 6258 Hz) |
+| `FILM1.DAT`, `FILM1.SND` ... | the full game's films, and their sound: the TT's in 256 colours, the ST's in 16 |
 
 The missions are those the campaigns in `camps/` list whose maps are there
 and fit the TT's memory: the demo's three, the full game's 25 for each side,
@@ -71,7 +71,10 @@ colours, writing only the 16-pixel groups whose colours change noticeably.
 It also keeps each film within what a TT can read as it plays: where a
 frame would take more than its budget, it leaves the frame out and the next
 one shows the change. Only the splash film needs this, in its two busiest
-stretches. Without ffmpeg the films are left out.
+stretches. Without ffmpeg the films are left out. For the ST, the films are
+made again at 320x200 in ST low's 16 colours: a palette for each scene,
+kept until the picture changes enough to need a new one, and ordered
+dithering, with a smaller budget a frame.
 
 ## The engine
 
@@ -81,10 +84,10 @@ stretches. Without ffmpeg the films are left out.
 | `src/sys.h` | the machine as the game uses it: the screen and its pages, the keyboard and mouse, memory, DMA sound |
 | `src/sys.c`, `src/sys_stdl.h` | what both machines share, through STDL (`extern/stdl`): the three pages and their flips, the colours, the keyboard and mouse as its events, DMA sound looping the mixer's ring |
 | `src/tt.c` | the TT's: the checks for a TT or a Falcon and its 68030, the 640x480 screen, the caches, ST-RAM and TT-RAM; and the films' mode, which it sets itself |
-| `src/st.c` | the ST's: the memory check, the 320x200 screen, ST-RAM and the ST's own font |
+| `src/st.c` | the ST's: the memory check, the 320x200 screen, ST-RAM, the ST's own font and the films' colours |
 | `src/gfx.c`, `src/gfx.h` | drawing through STDL's surfaces over each buffer: fills, lines, copies, the terrain, tints and the nanolathe frame; and the units' masked sprites and the text with the engine's own routines |
 | `src/data.c`, `src/data.h` | loading the converted data; its layouts match `tools/convert.py` |
-| `src/sprites.c`, `src/sprites.h` | the units' sprites and build pictures, read from the world's file as they are needed |
+| `src/sprites.c`, `src/sprites.h` | the units' sprites and build pictures, read from the world's file as they are needed; on the ST, the sound effects of the units a mission has not loaded as well |
 | `src/sim.c`, `src/sim.h` | the battle: units, orders, paths, weapons, building, capture, metal and energy, scripts, the computer player, objectives |
 | `src/game.c`, `src/game.h` | a mission on screen: the background and composite buffers, the explored map, the panels, the mouse and keys |
 | `src/main.c` | the menus, campaigns, briefings and loading screens, and the scripted test driver |
@@ -149,7 +152,7 @@ busier ones.
 
 | Path | What it holds |
 | --- | --- |
-| `build.sh` | unpacks, converts and compiles, the demo, (`--full`) the full game or (`--st`) the demo for the ST ([building](building.md)) |
+| `build.sh` | unpacks, converts and compiles, the demo or (`--full`) the full game, for the TT or (`--st`) the ST ([building](building.md)) |
 | `Makefile` | compiles `ANNIHILA.TOS` from `src/`, or with `TARGET=st` `NIHILIST.TOS`; `make play` and `make test` |
 | `tools/pe_resource.py`, `tools/hpi_extract.py` | taking the game data archive out of the demo's installer and unpacking it |
 | `tools/cd_extract.py` | unpacking the full game's CDs |

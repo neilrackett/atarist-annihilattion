@@ -14,9 +14,9 @@ family of computers that comes in 2 versions:
 - AnnihilaTTion for Atari TT & Falcon
 - Total NihiliST for Atari ST
 
-Both currently play the free [Total Annihilation demo](https://archive.org/details/TotalAnnihilation_201405)'s
-three Arm missions, with work already underway to support the full game and
-expansion packs.
+Both play the free [Total Annihilation demo](https://archive.org/details/TotalAnnihilation_201405)'s
+three Arm missions, and, experimentally, the full game and its expansion
+packs from your own CDs.
 
 Everything is converted from the game's own data. It's not quite _total_,
 as it needed a few compromises, but it's recognisably and very playably
@@ -86,6 +86,15 @@ Build outputs to `dist/NIHILIST`.
 - A colour monitor
 - 4MB of hard disk space
 
+### WIP
+
+Total NihiliST now has experimental support for the full game and
+expansion CDs too: the same campaigns, units, worlds and skirmishes as
+AnnihilaTTion, with the CD's music, and the films in 16 colours. See
+[Total NihiliST](docs/st.md#the-full-game).
+
+- Requires 150MB hard disk space for full game, 280MB with expansions
+
 ## Building
 
 AnnihilaTTion plays the demo's own data, which you can convert yourself in
@@ -112,7 +121,7 @@ Or build it yourself on Mac, Linux or WSL on Windows:
 
 To try it first, `make play` plays it in [Hatari](https://www.hatari-emu.org).
 
-For the full game, experimentally on TT/Falcon only, on a Mac or Linux:
+For the full game, experimentally, on a Mac or Linux:
 
 1. Make images of your two Total Annihilation CDs (CUE and BIN, or ISO) and
    put them in `tmp/disks` (see [Building](docs/building.md#the-full-game)),
@@ -120,7 +129,8 @@ For the full game, experimentally on TT/Falcon only, on a Mac or Linux:
 1. Run `./build.sh --full`, which takes about half an hour; for the films,
    install [ffmpeg](https://ffmpeg.org) first
 1. Copy the `ANNIHILA` folder in `dist/full` to your TT's hard disk and
-   run `ANNIHILA.TOS`
+   run `ANNIHILA.TOS` (for Total NihiliST, `./build.sh --st --full` and
+   the `NIHILIST` folder in `dist/full`)
 
 ## Controls
 
@@ -146,9 +156,10 @@ See [Playing](docs/playing.md) for the rest.
 1. Open the command line and navigate to the project directory
 1. Run `./build.sh` to unpack and convert the demo's data and compile the
    game, `./build.sh --full` for the full game, or `./build.sh --st` for
-   Total NihiliST
+   Total NihiliST (`./build.sh --st --full` for its full game)
 1. `ANNIHILA.TOS` and its `DATA` folder will be created in `dist/ANNIHILA`,
-   or `dist/full/ANNIHILA`; `NIHILIST.TOS` and its own in `dist/NIHILIST`.
+   or `dist/full/ANNIHILA`; `NIHILIST.TOS` and its own in `dist/NIHILIST`,
+   or `dist/full/NIHILIST`.
    Each folder is ready to copy to the hard disk as it is
 
 `stcmd make` compiles the program alone, into `dist/ANNIHILA/ANNIHILA.TOS`,

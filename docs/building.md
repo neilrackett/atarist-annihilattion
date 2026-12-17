@@ -5,7 +5,7 @@ own missions, units and maps, converted for the TT on a modern computer: the
 free demo's, or the full game's from your own CDs, with its two expansions'
 if you have those too. None of them is part of this repository: you download
 the demo, or make images of your CDs, and `build.sh` does the rest. The same
-goes for [Total NihiliST](#total-nihilist), the demo for the ST.
+goes for [Total NihiliST](#total-nihilist), the engine's program for the ST.
 
 ## What you need
 
@@ -124,6 +124,20 @@ and the same demo:
 Copy the `NIHILIST` folder in `dist` (about 4 MB) to the ST's hard disk
 and run `NIHILIST.TOS` in it. See
 [Total NihiliST](st.md) for what it needs.
+
+The full game, and its expansions, are converted for the ST from the same
+CDs:
+
+```
+./build.sh --st --full [DISC1 DISC2]
+```
+
+They are unpacked as for the TT, converted with `--st` into
+`dist/full/NIHILIST/DATA` (about an hour with the expansions), with
+pictures in `build/previews-full-st`, and `NIHILIST.TOS` is copied beside
+it. The films are made again for the ST, in 16 colours, and the music and
+the films' sound at 6258 Hz. Copy the `NIHILIST` folder in `dist/full`
+(about 150 MB, 280 MB with the expansions) to the ST's hard disk.
 
 ## The latest release
 

@@ -10,10 +10,11 @@ what the engine reads; the demo, the full game and its expansions convert
 to the same files, and one program plays any of them.
 
 The same source builds Total NihiliST, its program for the Atari ST: the
-demo's three missions in ST low (320x200, 16 colours) at half the TT's
-scale, for a 4 MB Mega STE first, built for the 68000 (`make TARGET=st`)
-from data the converter writes with `--st`. This file holds the rules and
-the lessons that the docs don't: read the docs for what things are.
+same demo, full game and expansions in ST low (320x200, 16 colours) at
+half the TT's scale, for a 4 MB Mega STE first, built for the 68000
+(`make TARGET=st`) from data the converter writes with `--st`. This file
+holds the rules and the lessons that the docs don't: read the docs for
+what things are.
 
 | For | Read |
 | --- | --- |
@@ -34,7 +35,8 @@ the lessons that the docs don't: read the docs for what things are.
   `build/tt` and `build/st`); only what the machines need in `dist/`, a
   folder each that is copied to the hard disk as it is: `dist/ANNIHILA`
   (`ANNIHILA.TOS` and the demo's `DATA`), `dist/full/ANNIHILA` (the full
-  game's) and `dist/NIHILIST` (`NIHILIST.TOS` and the ST's `DATA`);
+  game's), `dist/NIHILIST` (`NIHILIST.TOS` and the ST's `DATA`) and
+  `dist/full/NIHILIST` (the ST's full game);
   the demo, the CDs' images and what they unpack to, test runs and TOS
   images in `tmp/` (`tmp/ta-demo`, `tmp/disks`, `tmp/ta-full`, its
   expansions in `tmp/ta-full/cc` and `bt`, `tmp/runs`, `tmp/tos`). Nothing
@@ -43,7 +45,7 @@ the lessons that the docs don't: read the docs for what things are.
   base for later. There is **one binary** for both: STDL and `src/tt.c`
   handle their differences at run time.
 - **Total NihiliST is the same source** built for the ST. `src/target.h`
-  says which (`TARGET_ST`, `TARGET_TT`, `FULL_GAME`, and `TT_ST(tt, st)` for
+  says which (`TARGET_ST`, `TARGET_TT`, and `TT_ST(tt, st)` for
   a value each, `BF_SHIFT` for the battlefield's scale); `src/sys.h` is
   the machine, `src/sys.c` what both share, `src/tt.c` the TT's and
   `src/st.c` the ST's. For the ST the Mega STE comes first: 68000 at 16 MHz
@@ -65,8 +67,8 @@ the lessons that the docs don't: read the docs for what things are.
   - The project is the AnnihilaTTion Engine, "Total Annihilation engine
     for the Atari ST, TT & Falcon", and its programs are AnnihilaTTion,
     "Total Annihilation engine for the Atari TT", and Total NihiliST, "Total
-    Annihilation engine for the Atari ST"; elsewhere make it clear that the
-    ST's plays the demo, for now.
+    Annihilation engine for the Atari ST"; elsewhere make it clear that
+    the full game, on either, is experimental.
   - Write as the rest of the docs do: plain British English, short
     sentences, no marketing.
 
@@ -76,6 +78,7 @@ the lessons that the docs don't: read the docs for what things are.
 ./build.sh                       # unpack and convert the demo, then compile
 ./build.sh --full                # the full game, from the CDs in tmp/disks, into dist/full/ANNIHILA
 ./build.sh --st                  # Total NihiliST: the demo for the ST, into dist/NIHILIST
+./build.sh --st --full           # the full game for the ST, into dist/full/NIHILIST
 STCMD_NO_TTY=1 stcmd make        # compile dist/ANNIHILA/ANNIHILA.TOS only (agents, CI)
 STCMD_NO_TTY=1 stcmd make TARGET=st   # compile dist/NIHILIST/NIHILIST.TOS only
 ```
@@ -89,7 +92,8 @@ Keep the build free of warnings, both targets' and STDL's. The
 converter needs `python3` with numpy and Pillow, and ffmpeg for the full
 game's films (they are left out without it). `build.sh` converts again
 whenever a `tools/*.py` is newer than `GAME.DAT`; the demo takes about a
-minute (the ST's half a minute), the full game about half an hour.
+minute (the ST's half a minute), the full game about half an hour, an
+hour and a half with the expansions (the ST's an hour).
 `OA_ONLY=ac05,cc12` converts only
 those missions and their worlds, to try things out quickly (into another
 folder: the result is incomplete).
@@ -423,11 +427,13 @@ The lessons above hold for the ST's build too: the rings, the marks, the
 interface drawn only where it changed, the explored map, the per-call
 costs. What is the ST's own:
 
-- **The demo, and nothing else.** `FULL_GAME` is the TT's alone: the
-  campaigns' progress, the skirmish computer, the CD's music, the films and
-  the expansions are left out of the ST's program, and the converter
-  writes the demo for it (`--st`). The files keep their layouts, with the
-  TT's fields where the ST has none.
+- **The same game.** The ST plays what the TT does, from the same files
+  in the same layouts, converted with `--st`: the demo, the full game,
+  the expansions, the skirmishes, the music and the films. Its
+  `MISSION_BUDGET` leaves room for the TT's largest maps (The Core
+  Contingency's 480x480, 1.67 MB before a tile), so it plays every
+  mission the TT does; its tiles are a quarter of the size, so it keeps
+  more of them, and three more skirmish maps fit.
 - **Two scales.** The simulation keeps TA's pixels on both, so that it
   plays the same. On the ST everything drawn is at half: `camx`, `camy`,
   `mapw`, `maph`, the rings and the screen are battlefield pixels, two of
@@ -456,9 +462,27 @@ costs. What is the ST's own:
   each (`common.fog`: 8 rows a quarter).
 - **The text is the ST's own 6x6 font**, from its ROM through Line-A,
   made into the engine's glyphs with a shadow by `st.c` at start-up.
-- **Sound is all 6258 Hz.** The converter makes the effects and the
-  narration at the DMA's lowest rate, so the mixer moves half the TT's
+- **Sound is all 6258 Hz.** The converter makes the effects, the
+  narration, the music and the films' sound at the DMA's lowest rate
+  (`STREAM_RATE` for the streamed ones), so the mixer moves half the TT's
   samples and doubles none.
+- **The effects share the sprites' cache.** With the expansions,
+  `SOUNDS.DAT` is a megabyte, too much to hold beside a large map's.
+  `load_sounds()` holds the interface's own (`SND_OWN` and below) and
+  keeps the file open; the units' are read into the sprites' arena when
+  a mission loads its types (`spr_type_sounds()`) or when one first plays
+  (`spr_sound()`), and given up as sprites are, but not while they play
+  (`snd_playing()`). A mission's types hardly narrow it: what its builders
+  can make covers nearly every unit.
+- **The films are 16 colours** (`NHF1`): 320x200, four planes, a group
+  8 bytes. The converter chooses each scene's palette by k-means from
+  the last one (`st_film_palette()`), keeps it until a new one is
+  clearly better, so that the picture doesn't flicker between palettes,
+  and dithers each frame with it. `film.c` is the same for both, its
+  sizes from `TT_ST()`; `st.c` shows the palette, not a mode of its own.
+- **Briefings have pages.** The full game's longest don't fit the ST's
+  136 rows, so `briefing()` measures the text and shows a page at a time,
+  with MORE and the arrow keys.
 - **No DMA sound: YM effects.** A plain ST plays a short effect on its YM
   chip in each sound's place, through STDL's `STDL_PlaySfx()`, which steps
   it on the VBL: the mixer stays idle, and there is no narration. The
@@ -499,9 +523,19 @@ costs. What is the ST's own:
 - **4 MB is the target.** `NEED_KB` in `st.c` is what the game needs
   beside STDL's screens, measured from mission 3 (the most) with the
   sounds and the sprite cache's least, with room to spare; `sys_init()`
-  asks for it. A 4 MB machine has 3.2 MB free, so there is room: keep
-  `NEED_KB` in step when a mission's needs grow. The log gives the free
-  memory after each load.
+  asks for it. `FULL_NEED_KB` is the full game's, measured from The Core
+  Contingency's first mission, and `main.c` asks for it once the data
+  says it is the full game. A 4 MB machine has 3.2 MB free, so there is
+  room: keep both in step when a mission's needs grow. The log gives the
+  free memory after each load.
+- **A mission's start goes by rows and runs, not cells.** On the 480x480
+  maps a call for each path cell to work out its classes, and a flood
+  fill a cell at a time to label the parts of the map, took 16 s of an
+  ST's start. `update_pcells()` does the whole map a row at a time, every
+  class at once from the corners' flags; `label_regions()` joins each
+  row's runs of open cells to those they touch in the row before, reads
+  the flags four at a time, and numbers the parts in the order the flood
+  fill did, so the labels are the same: 2 s together.
 
 ## The converter: rules
 
