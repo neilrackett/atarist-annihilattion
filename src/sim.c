@@ -233,23 +233,54 @@ static void message(const char* s) {
  * map cells are, or a building stands on any of them; units move by these
  * cells too, so they never meet a wall the path search did not know of. */
 static void update_pcell(int px, int pz) {
-    int i, j, cls, b = 0, built;
+    int cx = px * 2, cz = pz * 2, w = mission.w, b;
+    /* the four map cells' flags, a bit a class: one past the map's edge
+     * is closed to them all */
+    uint8_t f00 = 0xFF, f01 = 0xFF, f10 = 0xFF, f11 = 0xFF;
+    const uint8_t* row;
     if (px < 0 || pz < 0 || px >= pw || pz >= ph)
         return;
-    built = pbuilt[pz << pshift | px];
-    for (cls = 0; cls < nclasses; cls++) {
-        int n = 0;
-        for (j = 0; j < 2; j++)
-            for (i = 0; i < 2; i++) {
-                int cx = px * 2 + i, cz = pz * 2 + j;
-                if (cx >= mission.w || cz >= mission.h ||
-                    (mission.flags[cz * mission.w + cx] >> cls & 1))
-                    n++;
-            }
-        if (n >= 2 || built)
-            b |= 1 << cls;
+    if (cz < mission.h) {
+        row = mission.flags + mul16(cz, w);
+        f00 = row[cx];
+        if (cx + 1 < w)
+            f01 = row[cx + 1];
     }
-    pblock[pz << pshift | px] = (uint8_t)b;
+    if (cz + 1 < mission.h) {
+        row = mission.flags + mul16(cz + 1, w);
+        f10 = row[cx];
+        if (cx + 1 < w)
+            f11 = row[cx + 1];
+    }
+    /* every class at once: closed where two of the four are */
+    b = (f00 & (f01 | f10 | f11)) | (f01 & (f10 | f11)) | (f10 & f11);
+    if (pbuilt[pz << pshift | px])
+        b = 0xFF;
+    pblock[pz << pshift | px] = (uint8_t)(b & ((1 << nclasses) - 1));
+}
+
+/* Every path cell, as update_pcell() makes each, when a mission starts and
+ * no building stands yet: a row at a time, as a call and two multiplies a
+ * cell took seconds on an ST's largest maps */
+static void update_pcells(void) {
+    int w = mission.w, h = mission.h, i, j, mask = (1 << nclasses) - 1;
+    const uint8_t* r0 = mission.flags;
+    for (j = 0; j < ph; j++, r0 += 2 * w) {
+        /* the row below, or past the map's foot, closed to every class */
+        static const uint8_t closed[2] = {0xFF, 0xFF};
+        const uint8_t* r1 = j * 2 + 1 < h ? r0 + w : 0;
+        uint8_t* pb = pblock + (j << pshift);
+        for (i = 0; i < pw; i++) {
+            int cx = i * 2;
+            const uint8_t *a = r0 + cx, *c = r1 ? r1 + cx : closed;
+            uint8_t f00 = a[0], f10 = c[0], f01 = 0xFF, f11 = 0xFF;
+            if (cx + 1 < w) {
+                f01 = a[1];
+                f11 = c[1];
+            }
+            pb[i] = (uint8_t)(((f00 & (f01 | f10 | f11)) | (f01 & (f10 | f11)) | (f10 & f11)) & mask);
+        }
+    }
 }
 
 static int pcell_blocked(int mask, int x, int z) {
@@ -439,36 +470,123 @@ static int heur(int x, int z, int gx, int gz) {
     return dx > dz ? 10 * dx + 4 * dz : 10 * dz + 4 * dx;
 }
 
-/* Labels each class's parts of the map, by flooding the path cells open to
- * it four ways (a diagonal step needs both its sides open anyway); gcost
- * holds the queue */
+/* The runs of open cells in the row before and this one, for
+ * label_regions(): the first and last cell of each */
+#define LR_RUNS 512
+static int16_t lr_x0[2][LR_RUNS], lr_x1[2][LR_RUNS];
+
+/* Four path cells' flags at a time, from an even cell */
+typedef uint32_t __attribute__((may_alias)) Flags4;
+
+/* A run's root, the first run of its part in the map's order: every run
+ * points to one before it, or to itself */
+static int lr_root(uint16_t* parent, int k) {
+    while (parent[k] != k) {
+        parent[k] = parent[parent[k]];
+        k = parent[k];
+    }
+    return k;
+}
+
+/* The next run of open cells in a row of path cells, from *p to end: its
+ * first cell's place in the row, and in *p the cell after it, or -1. The
+ * cells go four at a time where all four are alike, from an even one. */
+static int lr_run(const uint8_t* row, const uint8_t** p, const uint8_t* end, uint32_t mask4) {
+    const uint8_t *q = *p, *end4 = end - 3;
+    uint8_t mask = (uint8_t)mask4;
+    int x0;
+    if (((uintptr_t)q & 1) && q < end && (*q & mask))
+        q++;
+    if (!((uintptr_t)q & 1))
+        while (q < end4 && (*(const Flags4*)q & mask4) == mask4)
+            q += 4;
+    while (q < end && (*q & mask))
+        q++;
+    if (q >= end)
+        return -1;
+    x0 = (int)(q - row);
+    if (((uintptr_t)q & 1) && q < end && !(*q & mask))
+        q++;
+    if (!((uintptr_t)q & 1))
+        while (q < end4 && !(*(const Flags4*)q & mask4))
+            q += 4;
+    while (q < end && !(*q & mask))
+        q++;
+    *p = q;
+    return x0;
+}
+
+/* Labels each class's parts of the map: the path cells open to it, joined
+ * four ways (a diagonal step needs both its sides open anyway), numbered in
+ * the order of their first cells from 1, and 255 from the 255th on. Each
+ * row's runs of open cells join those they touch in the row before, so
+ * that the work goes with the runs, not the cells: a flood fill was most
+ * of a mission's start on the largest maps. gcost holds each run's parent from
+ * its start, and where there is room each run's first and last cells from
+ * its end, so that the rows are not read again; there are at most half as
+ * many runs as cells. */
 static void label_regions(void) {
-    int cls, c, np = ph << pshift;
-    uint16_t* q = gcost;
+    int cls, np = ph << pshift;
+    uint16_t* parent = gcost;
     for (cls = 0; cls < nclasses; cls++) {
         uint8_t* r = regions[cls];
-        int next = 1, mask = 1 << cls;
+        uint32_t mask4 = 0x01010101UL << cls;
+        int next = 1, nruns = 0, prevn = 0, prev_first = 0, z, k, cur = 0, kept = 1;
+        uint16_t* ends = gcost + np; /* the kept runs, downwards */
         memset(r, 0, (size_t)np);
-        for (c = 0; c < np; c++) {
-            int head = 0, tail = 0, lab;
-            if (r[c] || (c & pmask) >= pw || (pblock[c] & mask))
-                continue;
-            lab = next < 255 ? next++ : 255;
-            r[c] = (uint8_t)lab;
-            q[tail++] = (uint16_t)c;
-            while (head < tail) {
-                int k = q[head++], x = k & pmask, z = k >> pshift, d;
-                for (d = 0; d < 4; d++) {
-                    int nx = x + ddx[d], nz = z + ddz[d], nk;
-                    if (nx < 0 || nz < 0 || nx >= pw || nz >= ph)
-                        continue;
-                    nk = nz << pshift | nx;
-                    if (r[nk] || (pblock[nk] & mask))
-                        continue;
-                    r[nk] = (uint8_t)lab;
-                    q[tail++] = (uint16_t)nk;
+        for (z = 0; z < ph; z++) {
+            const uint8_t *row = pblock + (z << pshift), *p = row, *end = row + pw;
+            int curn = 0, cur_first = nruns, j = 0, x0;
+            while ((x0 = lr_run(row, &p, end, mask4)) >= 0) {
+                int x1 = (int)(p - row) - 1, id = nruns++;
+                parent[id] = (uint16_t)id;
+                if (kept && ends - 2 > parent + nruns) {
+                    *--ends = (uint16_t)((z << pshift) + x0);
+                    *--ends = (uint16_t)((z << pshift) + x1);
+                } else {
+                    kept = 0;
+                }
+                if (curn < LR_RUNS) {
+                    lr_x0[cur][curn] = (int16_t)x0;
+                    lr_x1[cur][curn] = (int16_t)x1;
+                    curn++;
+                }
+                /* join the runs above it that it touches */
+                while (j < prevn && lr_x1[cur ^ 1][j] < x0)
+                    j++;
+                for (k = j; k < prevn && lr_x0[cur ^ 1][k] <= x1; k++) {
+                    int a = lr_root(parent, id), b = lr_root(parent, prev_first + k);
+                    if (a < b)
+                        parent[b] = (uint16_t)a;
+                    else if (b < a)
+                        parent[a] = (uint16_t)b;
                 }
             }
+            prevn = curn;
+            prev_first = cur_first;
+            cur ^= 1;
+        }
+        /* the labels, in the order of each part's first run: a run's parent
+         * comes before it, and already holds its label, above 0x8000 */
+        for (k = 0; k < nruns; k++) {
+            int up = parent[k];
+            if (up == k)
+                parent[k] = (uint16_t)(0x8000 | (next < 255 ? next++ : 255));
+            else
+                parent[k] = parent[up];
+        }
+        if (kept) {
+            const uint16_t* e = gcost + np;
+            for (k = 0; k < nruns; k++, e -= 2)
+                memset(r + e[-1], (uint8_t)parent[k], (size_t)(e[-2] - e[-1] + 1));
+            continue;
+        }
+        for (k = 0, z = 0; z < ph; z++) {
+            const uint8_t *row = pblock + (z << pshift), *p = row, *end = row + pw;
+            uint8_t* out = r + (z << pshift);
+            int x0;
+            while ((x0 = lr_run(row, &p, end, mask4)) >= 0)
+                memset(out + x0, (uint8_t)parent[k++], (size_t)((int)(p - row) - x0));
         }
     }
 }
@@ -3038,7 +3156,7 @@ void sim_stop(void) {
 
 int sim_start(int schema) {
     const Schema* s = &mission.schema[schema < mission.nschema ? schema : 0];
-    int i, j;
+    int i;
     memset(units, 0, sizeof units);
     sim_roster++;
     memset(projs, 0, sizeof projs);
@@ -3087,9 +3205,7 @@ int sim_start(int schema) {
     pmask = (1 << pshift) - 1;
     if (!map_alloc())
         return 0;
-    for (j = 0; j < ph; j++)
-        for (i = 0; i < pw; i++)
-            update_pcell(i, j);
+    update_pcells();
     label_regions();
     /* the map's trees and shrubs */
     nfeats = 0;

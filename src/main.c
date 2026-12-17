@@ -1176,6 +1176,7 @@ static int play_from(int m, int difficulty, const char** note) {
                 } else if (campaigns[c].game == GAME_TA) {
                     *note = campaigns[c].side ? "&YVictory!&W The Core campaign is won."
                                               : "&YVictory!&W The Arm campaign is won.";
+                    free_mission(); /* the films' room, which an ST needs */
                     if (film(campaigns[c].side ? FILM_CORE_WINS : FILM_ARM_WINS))
                         film(FILM_CREDITS);
                 } else {
