@@ -269,7 +269,7 @@ int gfx_line_height(void);
 /// Draws text wrapped at word breaks into a box; & and a letter (Y, R, G, B,
 /// W) change the colour as TA's briefings do, until the next line.
 ///
-/// @param scr what is drawn on
+/// @param scr what is drawn on, or null to measure the text alone
 /// @param x the box's left edge
 /// @param y the box's top
 /// @param w the box's width, pixels

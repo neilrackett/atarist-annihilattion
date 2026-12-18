@@ -17,11 +17,8 @@
 # for the machine, and SECS (the seconds a run may take) to 300.
 set -u
 SCRIPT=$1; shift
-HERE=$(cd "$(dirname "$0")/.." && pwd)
-case "${MACHINE:-tt}" in
-  megaste | ste | st) DATA=${DATA:-$HERE/dist/full/NIHILIST} ;;
-  *) DATA=${DATA:-$HERE/dist/full/ANNIHILA} ;;
-esac
+. "$(dirname "$0")/hatari.sh"
+DATA=${DATA:-$REPO/dist/full/${GAME##*/}}
 NAME=$(basename "$SCRIPT" .txt)
 MISSIONS=("$@")
 if [ ${#MISSIONS[@]} -eq 0 ]; then

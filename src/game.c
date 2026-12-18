@@ -2881,11 +2881,9 @@ static int mission_start(int difficulty) {
     }
     for (i = 0; i < mission.nneed; i++)
         spr_load(mission.need[i]);
-#if TARGET_ST
-    /* the placed units' sounds too, so that they are not read in a battle */
+    /* then their sounds, on an ST, so that they are not read in a battle */
     for (i = 0; i < mission.nneed; i++)
         spr_type_sounds(mission.need[i]);
-#endif
     return 1;
 }
 

@@ -158,36 +158,40 @@ static void count_used(void) {
  * first what nothing on the map needs (count_used()), then what is only
  * off the screen, to be read again when it comes into view. On an ST a
  * sound heard longest ago, and not playing, may go first. */
+/* What evict() gives up: a type's sprites, its build picture, or a sound */
+enum { EVICT_SPRITES, EVICT_PIC, EVICT_SOUND };
+
 static int evict(void) {
     uint32_t oldest = 0xFFFFFFFFUL;
-    int i, pass, best = -1, is_pic = 0;
+    int i, pass, best = -1, kind = EVICT_SPRITES;
     for (pass = 0; pass < 2 && best < 0; pass++) {
         for (i = 0; i < ntypes; i++) {
             if (blob[i] && used[i] == pass && seen_blob[i] < oldest && seen_blob[i] != frame_no) {
                 oldest = seen_blob[i];
                 best = i;
-                is_pic = 0;
+                kind = EVICT_SPRITES;
             }
             if (pic[i] && seen_pic[i] < oldest && seen_pic[i] != frame_no) {
                 oldest = seen_pic[i];
                 best = i;
-                is_pic = 1;
+                kind = EVICT_PIC;
             }
         }
 #if TARGET_ST
-        if (sounds.held)
+        /* the sounds in the first pass alone, as the second finds no more */
+        if (sounds.held && !pass)
             for (i = SND_OWN; i < sounds.n; i++)
                 if (sounds.held[i] && seen_snd[i] < oldest && seen_snd[i] != frame_no && !snd_playing(i)) {
                     oldest = seen_snd[i];
                     best = i;
-                    is_pic = 2;
+                    kind = EVICT_SOUND;
                 }
 #endif
     }
     if (best < 0)
         return 0;
 #if TARGET_ST
-    if (is_pic == 2) {
+    if (kind == EVICT_SOUND) {
         arena_free((void*)sounds.held[best]);
         sounds.held[best] = 0;
         return 1;
@@ -196,7 +200,7 @@ static int evict(void) {
     /* what STDL made of the sprites for tints is made again, as another may
      * come where this was */
     gfx_forget_sprites();
-    if (is_pic) {
+    if (kind == EVICT_PIC) {
         arena_free(pic[best]);
         pic[best] = 0;
     } else {
@@ -219,7 +223,7 @@ static void* take(int32_t n) {
 }
 
 static int read_at(uint32_t ofs, int32_t n, void* dst) {
-    return Fseek((long)ofs, (short)fh, 0) == (long)ofs && data_read(fh, n, dst) == n;
+    return data_read_at(fh, (long)ofs, n, dst);
 }
 
 int spr_load(int type) {

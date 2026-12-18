@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# hatari.sh: sourced by test_hatari.sh and play_hatari.sh.
+# hatari.sh: sourced by test_hatari.sh, test_missions.sh and play_hatari.sh.
 #
 # Sets HERE and REPO (the project's folder), GAME (the folder build.sh
 # makes for the machine), PROGRAM (the program in it), TOS, HATARI and

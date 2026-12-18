@@ -425,6 +425,15 @@ long data_create(const char* name);
 /// @return the bytes read, or a negative GEMDOS error
 long data_read(long fh, long n, void* dst);
 
+/// Reads from a place in a file, as data_read() does.
+///
+/// @param fh the file
+/// @param at the place, from the file's start
+/// @param n the bytes to read
+/// @param[out] dst where to read them to
+/// @return 1 when all n were read, 0 when not
+int data_read_at(long fh, long at, long n, void* dst);
+
 #if TARGET_TT
 /// How data_read() reads into TT-RAM, for the test log.
 ///
@@ -458,7 +467,8 @@ int load_common(void);
 /// plain ST, which has no DMA sound, reads the records alone: they say
 /// which YM effect plays in each sound's place.
 ///
-/// @param samples nonzero for the samples too, for DMA sound
+/// @param samples nonzero for the samples too, for DMA sound, which a TT
+/// always has
 /// @return 1 when loaded, 0 when not
 int load_sounds(int samples);
 

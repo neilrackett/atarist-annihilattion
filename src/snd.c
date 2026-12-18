@@ -210,7 +210,18 @@ static void stream_close(void) {
     s_eof = 1;
 }
 
+/* A sound's samples: a TT holds them all; an ST the engine's own, and the
+ * rest as they are wanted (sprites.c) */
+static const int8_t* samples(int id) {
+#if TARGET_TT
+    return sounds.data ? sounds.data + sounds.ofs[id] : 0;
+#else
+    return spr_sound(id);
+#endif
+}
+
 void snd_play(int id, int prio) {
+    const int8_t* p;
     int pick;
     Chan* c;
     if (!snd_enabled || id < 0 || id >= sounds.n)
@@ -221,22 +232,10 @@ void snd_play(int id, int prio) {
         return;
     }
 #endif
-#if TARGET_TT
-    if (!ring || !sounds.data || (pick = pick_chan(ch, NCHAN, id, prio)) < 0)
+    if (!ring || (pick = pick_chan(ch, NCHAN, id, prio)) < 0 || !(p = samples(id)))
         return;
     c = &ch[pick];
-    c->p = sounds.data + sounds.ofs[id];
-#else
-    {
-        /* the engine's own held, the rest read as they are wanted */
-        const int8_t* p;
-        if (!ring || (pick = pick_chan(ch, NCHAN, id, prio)) < 0 ||
-            !(p = id < SND_OWN ? sounds.held[id] : spr_sound(id)))
-            return;
-        c = &ch[pick];
-        c->p = p;
-    }
-#endif
+    c->p = p;
     c->left = (int32_t)sounds.len[id];
 #if TARGET_TT
     c->half = !sounds.rate[id];

@@ -229,6 +229,12 @@ static void message(const char* s) {
 
 /* ------------------------------------------------------------ the map */
 
+/* The classes a path cell is closed to, from its four map cells' flags (a
+ * bit a class): those two of the four are closed to */
+static inline int two_of_four(int f00, int f01, int f10, int f11) {
+    return (f00 & (f01 | f10 | f11)) | (f01 & (f10 | f11)) | (f10 & f11);
+}
+
 /* A path cell (32 pixels) is closed to a movement class when two of its four
  * map cells are, or a building stands on any of them; units move by these
  * cells too, so they never meet a wall the path search did not know of. */
@@ -252,8 +258,7 @@ static void update_pcell(int px, int pz) {
         if (cx + 1 < w)
             f11 = row[cx + 1];
     }
-    /* every class at once: closed where two of the four are */
-    b = (f00 & (f01 | f10 | f11)) | (f01 & (f10 | f11)) | (f10 & f11);
+    b = two_of_four(f00, f01, f10, f11);
     if (pbuilt[pz << pshift | px])
         b = 0xFF;
     pblock[pz << pshift | px] = (uint8_t)(b & ((1 << nclasses) - 1));
@@ -278,7 +283,7 @@ static void update_pcells(void) {
                 f01 = a[1];
                 f11 = c[1];
             }
-            pb[i] = (uint8_t)(((f00 & (f01 | f10 | f11)) | (f01 & (f10 | f11)) | (f10 & f11)) & mask);
+            pb[i] = (uint8_t)(two_of_four(f00, f01, f10, f11) & mask);
         }
     }
 }
@@ -2661,11 +2666,14 @@ static int enemy_builders(void) {
 
 /* Idle Core factories build, as TA's computer player would, from three minutes in */
 static void computer_build(void) {
-    int i;
+    /* the builders it has, the same for every factory, as those it orders
+     * come later; a campaign's computer keeps none */
+    int i, builders;
     if (sim_tick_count < next_build)
         return;
     /* a skirmish's factories hardly stop: the computer has an army to raise */
     next_build = sim_tick_count + TICKS * ai.build_gap;
+    builders = ai.builders ? enemy_builders() : 0;
     for (i = 0; i < unit_hi; i++) {
         Unit* u = &units[i];
         const UnitType* t;
@@ -2679,7 +2687,7 @@ static void computer_build(void) {
         for (k = 0; k < 4 && !(unittypes[pick].flags & UF_ARMED); k++)
             pick = t->build[rand16() % t->nbuild];
         /* a skirmish's computer keeps a few builders for its base */
-        if (enemy_builders() < ai.builders) {
+        if (builders < ai.builders) {
             for (k = 0; k < t->nbuild; k++)
                 if (unittypes[t->build[k]].kind == UK_MOBILE && (unittypes[t->build[k]].flags & UF_BUILDER) &&
                     !(unittypes[t->build[k]].flags & UF_FLY)) {
@@ -2766,8 +2774,8 @@ static int find_site(int type, int x, int z, int* bx, int* bz) {
                 int cx = (x + dx) >> 4, cz = (z + dz) >> 4, m, sx, sz;
                 if (cx < 0 || cz < 0 || cx >= mission.w || cz >= mission.h)
                     continue;
-                m = mission.metal[cz * mission.w + cx];
-                if (m <= best || dx * dx + dz * dz > 480 * 480)
+                m = mission.metal[mul16(cz, mission.w) + cx];
+                if (m <= best || mul16(dx, dx) + mul16(dz, dz) > 480 * 480)
                     continue;
                 sx = snap_build_x(type, x + dx);
                 sz = snap_build_z(type, z + dz);
@@ -2779,10 +2787,11 @@ static int find_site(int type, int x, int z, int* bx, int* bz) {
             }
         return best >= 0;
     }
-    for (r = 96; r <= 640; r += 48)
-        for (a = 0; a < 65536; a += 65536 / (r / 12)) {
-            int px = x + (int)(((int32_t)SIN((uint16_t)a) * r) >> 14);
-            int pz = z + (int)(((int32_t)COS((uint16_t)a) * r) >> 14);
+    for (r = 96; r <= 640; r += 48) {
+        int step = 65536 / (r / 12);
+        for (a = 0; a < 65536; a += step) {
+            int px = x + (int)(mul16(SIN((uint16_t)a), r) >> 14);
+            int pz = z + (int)(mul16(COS((uint16_t)a), r) >> 14);
             int sx = snap_build_x(type, px), sz = snap_build_z(type, pz);
             /* the footprint with a path cell (32 pixels) to spare round it,
              * as a building touching a path cell closes it, and off the
@@ -2795,6 +2804,7 @@ static int find_site(int type, int x, int z, int* bx, int* bz) {
                 return 1;
             }
         }
+    }
     return 0;
 }
 

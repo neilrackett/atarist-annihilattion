@@ -94,11 +94,15 @@ def set_target(st):
     (The Core Contingency's 480x480, whose cells and the engine's arrays
     for them take 1628 KB) with their tiles a quarter of the TT's size."""
     global ST, MISSION_BUDGET, MISSION_TOTAL, MAX_TILES, TILE, PIC, BF_SCALE, TILE_BYTES, STREAM_RATE
+    global FILM_LINES, FILM_PLANES, FILM_MAGIC, FILM_FRAME_BYTES, FILM_BANK
     ST = st
     if st:
         MISSION_BUDGET, MISSION_TOTAL, MAX_TILES = 1700 * 1024, 1800 * 1024, 4096
         TILE, PIC, BF_SCALE = 16, 32, 2
         STREAM_RATE = SOUND_RATE_ST
+        # the films in ST low, and less of them a frame, as its disk is slower
+        FILM_LINES, FILM_PLANES, FILM_MAGIC = 200, 4, b'NHF1'
+        FILM_FRAME_BYTES, FILM_BANK = 12 * 1024, 1024 * 1024
     TILE_BYTES = TILE * TILE // 2
 
 # ------------------------------------------------------------------ helpers
@@ -195,6 +199,11 @@ def rgb_word(c):
     """A colour as 0x0RGB, 16 levels a gun (quant.to_levels()), which STDL
     makes the machine's own."""
     return ((c[0] // 17) << 8) | ((c[1] // 17) << 4) | (c[2] // 17)
+
+
+def palette_bytes(pal):
+    """A palette's colours as rgb_word()s, big-endian."""
+    return b''.join(be('H', rgb_word(c)) for c in pal)
 
 
 def blit_rgba(dst, rgba, x, y, shade=None):
@@ -1025,7 +1034,7 @@ def write_world(out, num, game_pal, mapper):
     # -- beams' colours: the game palette's 256 mapped onto this world's 16
     beams = mapper.nearest(np.array([pal], np.float32))[0]
     beams[255] = quant.WHITE        # the paralyzer's, whatever the colour there
-    head = (b'OAW3' + b''.join(be('H', rgb_word(c)) for c in game_pal) +
+    head = (b'OAW3' + palette_bytes(game_pal) +
             be('HHH', len(arecs), len(crecs), len(trecs)) + bytes(beams.astype(np.uint8)))
     body = head + b''.join(arecs) + b''.join(crecs) + b''.join(trecs)
     body = pad4(body)
@@ -1478,7 +1487,7 @@ def write_picture(src, dst):
     pal = quant.build_picture(a.reshape(-1, 3)[::3])
     q = quant.diffuse(a, pal)
     Image.fromarray(np.array(pal, np.uint8)[q]).save(os.path.join(PREVIEWS, os.path.basename(dst) + '.png'))
-    open(dst, 'wb').write(b''.join(be('H', rgb_word(c)) for c in pal) + image_planar(q))
+    open(dst, 'wb').write(palette_bytes(pal) + image_planar(q))
 
 
 # What a plain ST, which has no DMA sound, plays on its YM chip for a sound:
@@ -1568,18 +1577,19 @@ def music_tracks(out, folder):
 
 
 FILM_GROUPS = 20    # a film's picture's 16-pixel groups across its 320 pixels
+# its rows and planes, TT low's 320x240 in 256 colours, and its file's mark
+# (film.c's; the ST's in set_target())
+FILM_LINES, FILM_PLANES, FILM_MAGIC = 240, 8, b'OAF3'
 FILM_SAME = 8       # a group whose colours change less than this on average stays as it is
 # A film's budget: a frame's share, a little less than a TT reads from
 # GemDrive and draws in a frame's time (the splash film asks for more); what
 # the player reads before the first frame (FILM_LEAD in film.c); and what
 # quieter frames may save for busier ones, which a TT with 4 MB of TT-RAM
 # has room to read ahead. An ST's frames are half the size, and it is
-# given less of them, as its disk is slower.
+# given less of them (set_target()), as its disk is slower.
 FILM_FRAME_BYTES = 26 * 1024
-FILM_FRAME_BYTES_ST = 12 * 1024
 FILM_LEAD = 1024 * 1024
 FILM_BANK = 2048 * 1024
-FILM_BANK_ST = 1024 * 1024
 
 
 def film_planes(idx, planes):
@@ -1626,10 +1636,10 @@ def st_film_palette(rgb, pal):
         order = np.argsort(x @ np.array([0.3, 0.59, 0.11], np.float32), kind='stable')
         cent = film_kmeans(x, x[order[np.linspace(0, len(x) - 1, 16).astype(np.int64)]], 10)
     else:
-        cent = film_kmeans(x, np.array(pal, np.float32) * quant.WEIGHT, 4)
+        old = np.array(pal, np.float32) * quant.WEIGHT
+        cent = film_kmeans(x, old, 4)
     new = [quant.to_levels(np.clip(c / quant.WEIGHT, 0, 255)) for c in cent]
-    if pal is None or film_error(x, np.array(pal, np.float32) * quant.WEIGHT) > \
-            1.15 * film_error(x, np.array(new, np.float32) * quant.WEIGHT) + 2:
+    if pal is None or film_error(x, old) > 1.15 * film_error(x, np.array(new, np.float32) * quant.WEIGHT) + 2:
         return new
     return pal
 
@@ -1650,8 +1660,6 @@ def write_films(out, folder):
     if not ffmpeg:
         print('no ffmpeg: the films are left out')
         return
-    lines, planes = (200, 4) if ST else (240, 8)
-    frame_bytes, film_bank = (FILM_FRAME_BYTES_ST, FILM_BANK_ST) if ST else (FILM_FRAME_BYTES, FILM_BANK)
     for num in range(1, 6):
         src = os.path.join(folder, '%d.smk' % num)
         if not os.path.exists(src):
@@ -1661,11 +1669,11 @@ def write_films(out, folder):
         size = w * h + 1024
         proc = subprocess.Popen([ffmpeg, '-v', 'error', '-i', src, '-f', 'rawvideo', '-pix_fmt', 'pal8', '-'],
                                 stdout=subprocess.PIPE)
-        rows = np.arange(lines) * h // lines
+        rows = np.arange(FILM_LINES) * h // FILM_LINES
         recs = []
         prev_pal = None
         st_pal = None
-        shown = np.zeros((lines, FILM_GROUPS * 16), np.uint8)
+        shown = np.zeros((FILM_LINES, FILM_GROUPS * 16), np.uint8)
         bank = FILM_LEAD
         k = 0
         while True:
@@ -1683,38 +1691,39 @@ def write_films(out, folder):
                 img = (rgb[src_idx[:, ::2]] + rgb[src_idx[:, 1::2]]).astype(np.float32) / 2
                 st_pal = st_film_palette(img, st_pal)
                 idx = quant.Mapper(st_pal).dither(img)
-                pal = b''.join(be('H', rgb_word(c)) for c in st_pal)
+                pal = palette_bytes(st_pal)
                 # what is shown, in this frame's colours, against the frame:
                 # each group's colours on average, as the dither's speckle
                 # differs from frame to frame where the picture does not
                 pal_rgb = np.array(st_pal, np.float32)
-                means = img.reshape(lines, FILM_GROUPS, 16, 3).mean(axis=2)
-                diff = np.abs(pal_rgb[shown].reshape(lines, FILM_GROUPS, 16, 3).mean(axis=2) - means).sum(axis=2)
-                changed = diff >= FILM_SAME * 3 if recs else np.ones((lines, FILM_GROUPS), bool)
+                means = img.reshape(FILM_LINES, FILM_GROUPS, 16, 3).mean(axis=2)
+                diff = np.abs(pal_rgb[shown].reshape(FILM_LINES, FILM_GROUPS, 16, 3).mean(axis=2) - means).sum(axis=2)
+                same = FILM_SAME * 3
             else:
                 idx = src_idx[:, ::2]
                 tt = (rgb * 15 + 127) // 255
                 pal = ((tt[:, 0] << 8) | (tt[:, 1] << 4) | tt[:, 2]).astype('>u2').tobytes()
                 # what is shown, through this frame's palette, against the frame
-                diff = np.abs(rgb[idx] - rgb[shown]).reshape(lines, FILM_GROUPS, 16 * 3).sum(axis=2)
-                changed = diff >= FILM_SAME * 16 * 3 if recs else np.ones((lines, FILM_GROUPS), bool)
+                diff = np.abs(rgb[idx] - rgb[shown]).reshape(FILM_LINES, FILM_GROUPS, 16 * 3).sum(axis=2)
+                same = FILM_SAME * 16 * 3
+            changed = diff >= same if recs else np.ones((FILM_LINES, FILM_GROUPS), bool)
             body = b''
             flags = 0
-            bank = min(bank + frame_bytes, film_bank)
-            if recs and 6 + (pal != prev_pal) * len(pal) + lines * FILM_GROUPS // 8 + \
-                    changed.sum() * planes * 2 > bank:
+            bank = min(bank + FILM_FRAME_BYTES, FILM_BANK)
+            if recs and 6 + (pal != prev_pal) * len(pal) + FILM_LINES * FILM_GROUPS // 8 + \
+                    changed.sum() * FILM_PLANES * 2 > bank:
                 changed[:] = False      # over the budget: the frame is left out
             elif pal != prev_pal:
                 body += pal
                 flags |= 1
                 prev_pal = pal
             shown[np.repeat(changed, 16, axis=1)] = idx[np.repeat(changed, 16, axis=1)]
-            groups = film_planes(shown, planes)
+            groups = film_planes(shown, FILM_PLANES)
             body += np.packbits(changed.ravel()).tobytes() + groups[changed].tobytes()
             bank -= 6 + len(body)
             recs.append(be('IH', len(body), flags) + body)
         proc.wait()
-        data = (b'NHF1' if ST else b'OAF3') + be('HHH', len(recs), 15, lines) + b''.join(recs)
+        data = FILM_MAGIC + be('HHH', len(recs), 15, FILM_LINES) + b''.join(recs)
         open(os.path.join(out, 'FILM%d.DAT' % num), 'wb').write(data)
         # its sound, mono 22050 Hz from ffmpeg, then the converter's own resampling
         a = subprocess.run([ffmpeg, '-v', 'error', '-i', src, '-vn', '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],

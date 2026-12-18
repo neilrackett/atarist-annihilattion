@@ -630,7 +630,8 @@ int gfx_text_box(uint8_t* scr, int x, int y, int w, const char* s, int colour) {
             px = x;
             py += lh;
         }
-        gfx_text(scr, px, py, word, col);
+        if (scr)
+            gfx_text(scr, px, py, word, col);
         px += ww;
         s += n;
         if (*s == '\n' || *s == '\r')

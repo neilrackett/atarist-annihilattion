@@ -72,6 +72,11 @@ const int8_t* spr_sound(int id);
 ///
 /// @param type the unit type
 void spr_type_sounds(int type);
+#else
+/* A TT holds every sound */
+static inline void spr_type_sounds(int type) {
+    (void)type;
+}
 #endif
 
 /// Tells how much of the block is in use, for tests.
